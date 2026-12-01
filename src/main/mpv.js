@@ -33,13 +33,33 @@ const INPUT_CONF = [
   '',
 ].join('\n');
 
+// Ways of drawing the picture, tried in turn when one shows nothing on a PC
+// (old graphics cards and drivers): the normal one; Direct3D 11 without
+// hardware decoding; Direct3D 11 drawn in software (needs no graphics card);
+// then old Direct3D 9.
+const VIDEO_MODES = [
+  ['--hwdec=auto-safe'],
+  ['--vo=gpu', '--gpu-api=d3d11', '--hwdec=no'],
+  ['--vo=gpu', '--gpu-api=d3d11', '--d3d11-warp=yes', '--hwdec=no'],
+  ['--vo=direct3d', '--hwdec=no'],
+];
+
+/** Never let a key or password reach a log. */
+function redact(text) {
+  return text.replace(/(Bearer\s+)\S+/gi, '$1[hidden]').replace(/(Authorization:\s*)[^,\n"]+/gi, '$1[hidden]');
+}
+
 class MpvPlayer extends EventEmitter {
   /** exe: mpv.exe; wid: the window handle mpv draws into; tmpDir: for its key bindings. */
-  constructor({ exe, wid = null, tmpDir, headless = false, spawnImpl = spawn, connectImpl = net.connect }) {
+  constructor({ exe, wid = null, tmpDir, headless = false, mode = 0, logFile = null, spawnImpl = spawn, connectImpl = net.connect }) {
     super();
     this.exe = exe;
     this.wid = wid;
     this.headless = headless; // no picture or sound: only for reading a file's details
+    this.mode = VIDEO_MODES[mode] ? mode : 0;
+    this.logFile = logFile;
+    this.voConfigured = false;
+    this.noVideoTimer = null;
     this.tmpDir = tmpDir;
     this.spawnImpl = spawnImpl;
     this.connectImpl = connectImpl;
@@ -71,15 +91,18 @@ class MpvPlayer extends EventEmitter {
       `--input-ipc-server=${this.pipe}`,
       '--config=no', // the user's own mpv settings don't apply here
       `--input-conf=${inputConf}`,
-      '--idle=yes', '--force-window=yes', '--keep-open=yes',
+      // The picture window opens with the first video (after our log is listening).
+      '--idle=yes', '--force-window=no', '--keep-open=yes',
       '--osc=yes', '--osd-level=1', '--cursor-autohide=1500',
-      '--hwdec=auto-safe', '--sub-auto=fuzzy', '--audio-channels=stereo',
+      ...VIDEO_MODES[this.mode],
+      '--sub-auto=fuzzy', '--audio-channels=stereo',
       '--no-terminal', '--msg-level=all=warn', '--ytdl=no',
       '--background-color=#000000',
     ];
     this.child = this.spawnImpl(this.exe, args, { windowsHide: true, stdio: 'ignore' });
     this.child.on('exit', (code) => {
       this.child = null;
+      if (this.log) { this.log.end(`mpv exited (${code})\n`); this.log = null; }
       if (this.sock) this.sock.destroy();
       this.sock = null;
       this.emit('exit', code);
@@ -113,11 +136,21 @@ class MpvPlayer extends EventEmitter {
       }
     });
     this.sock.on('error', () => {});
+    if (this.logFile && !this.headless) {
+      // Our own log of what the player says (info level and up). Not mpv's --log-file: that one
+      // also records settings like the buddy's Authorization header.
+      try {
+        this.log = fs.createWriteStream(this.logFile, { flags: 'w' });
+        this.log.on('error', () => { this.log = null; });
+        this.log.write(`${new Date().toISOString()} mpv started (drawing mode ${this.mode + 1})\n`);
+        await this.command('request_log_messages', 'info');
+      } catch { this.log = null; }
+    }
     await this.command('observe_property', 1, 'pause');
     await this.command('observe_property', 2, 'time-pos');
     await this.command('observe_property', 3, 'duration');
     if (!this.headless) {
-      for (const [i, name] of ['volume', 'mute', 'track-list', 'sid', 'aid'].entries()) await this.command('observe_property', 4 + i, name);
+      for (const [i, name] of ['volume', 'mute', 'track-list', 'sid', 'aid', 'vo-configured'].entries()) await this.command('observe_property', 4 + i, name);
     }
   }
 
@@ -177,14 +210,25 @@ class MpvPlayer extends EventEmitter {
       } else if (m.name === 'duration') {
         this.duration = typeof m.data === 'number' ? m.data : 0;
         this.emit('props', this.propsView());
+      } else if (m.name === 'vo-configured') {
+        this.voConfigured = m.data === true;
       } else if (['volume', 'mute', 'track-list', 'sid', 'aid'].includes(m.name)) {
         this.props = { ...(this.props || {}), [m.name]: m.data };
         this.emit('props', this.propsView());
       }
     } else if (m.event === 'playback-restart') {
       this.userChange(); // a seek finished (or a file started)
+    } else if (m.event === 'log-message') {
+      if (this.log) this.log.write(`[${m.prefix}] ${m.level}: ${redact(String(m.text || '')).slice(0, 2000)}${String(m.text || '').endsWith('\n') ? '' : '\n'}`);
     } else if (m.event === 'file-loaded') {
       this.emit('loaded');
+      // A video whose picture never appears: this PC needs another way of drawing it.
+      clearTimeout(this.noVideoTimer);
+      if (!this.headless) {
+        this.noVideoTimer = setTimeout(() => {
+          if (this.loaded && this.hasVideo() && !this.voConfigured) this.emit('novideo', { mode: this.mode });
+        }, 6000);
+      }
     } else if (m.event === 'end-file' && m.reason === 'error') {
       this.emit('failed', { message: m.file_error || 'unknown error' });
     } else if (m.event === 'client-message' && Array.isArray(m.args)) {
@@ -217,6 +261,12 @@ class MpvPlayer extends EventEmitter {
     this.position = at || 0;
     this.paused = !playing;
     this.loaded = { key };
+  }
+
+  /** Does the open file have a picture (not just cover art)? */
+  hasVideo() {
+    const tracks = this.props && Array.isArray(this.props['track-list']) ? this.props['track-list'] : [];
+    return tracks.some((t) => t && t.type === 'video' && !t.albumart && !t.image);
   }
 
   /** The app's control bar: what the user pressed. Play/pause and seeks count as their actions. */
@@ -258,6 +308,8 @@ class MpvPlayer extends EventEmitter {
 
   quit() {
     this.loaded = null;
+    if (this.log) { this.log.end(); this.log = null; }
+    clearTimeout(this.noVideoTimer);
     if (this.sock) this.sock.write(`${JSON.stringify({ command: ['quit'] })}\n`);
     const child = this.child;
     setTimeout(() => { if (child && child.exitCode === null) child.kill(); }, 1500);
@@ -299,4 +351,4 @@ async function probe({ exe, tmpDir, file, timeoutMs = 10000, spawnImpl, connectI
   }
 }
 
-module.exports = { MpvPlayer, findMpv, probe, INPUT_CONF };
+module.exports = { MpvPlayer, findMpv, probe, redact, INPUT_CONF, VIDEO_MODES };

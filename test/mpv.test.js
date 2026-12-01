@@ -118,6 +118,37 @@ test('control bar: volume, mute, subtitles, sound track and seeking; tracks repo
   await assert.rejects(p.control('loadfile', 'x'), /Unknown player control/);
 });
 
+test('drawing modes: each later mode avoids the graphics card more; keys never reach the log', async () => {
+  const { VIDEO_MODES, redact } = require('../src/main/mpv');
+  for (const [mode, want] of [[0, '--hwdec=auto-safe'], [2, '--d3d11-warp=yes'], [3, '--vo=direct3d']]) {
+    const f = fakeMpv();
+    const p = new MpvPlayer({ exe: 'mpv.exe', wid: '1', tmpDir: tmp(), mode, spawnImpl: f.spawnImpl, connectImpl: f.connectImpl });
+    await p.start();
+    assert.ok(f.child.args.includes(want), `mode ${mode}`);
+    assert.ok(!f.child.args.some((a) => a.startsWith('--log-file')));
+  }
+  assert.equal(VIDEO_MODES.length, 4);
+  const line = redact('Set property: http-header-fields="Authorization: Bearer abc123" -> 1');
+  assert.ok(!line.includes('abc123') && line.includes('[hidden]'));
+  assert.equal(redact('Bearer xyz'), 'Bearer [hidden]');
+});
+
+test('reports a video whose picture never appears', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fakeMpv();
+  const p = new MpvPlayer({ exe: 'mpv.exe', wid: '1', tmpDir: tmp(), spawnImpl: f.spawnImpl, connectImpl: f.connectImpl });
+  const seen = [];
+  p.on('novideo', (x) => seen.push(x));
+  const started = p.start();
+  t.mock.timers.tick(10);
+  await started;
+  await p.load({ key: 'me:a', file: 'C:/v.mkv' });
+  f.event({ event: 'property-change', name: 'track-list', data: [{ id: 1, type: 'video' }] });
+  f.event({ event: 'file-loaded' });
+  t.mock.timers.tick(7000);
+  assert.deepEqual(seen, [{ mode: 0 }]);
+});
+
 test('findMpv looks in the installed app first, then vendor/', () => {
   const res = tmp();
   const root = tmp();

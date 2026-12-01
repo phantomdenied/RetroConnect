@@ -129,6 +129,11 @@ Under the video are the controls: play/pause, the bar to skip around, volume,
 than one). Keys work too: **Space** pauses, **← →** skip 10 seconds,
 **↑ ↓** change the volume, **M** mutes.
 
+**Sound but no picture (black)?** Click **No picture?** above the video. It
+tries another way of drawing the video (some graphics cards need it) and
+remembers it. Click again if it's still black. If none work, send me the file
+`mpv.log` from the `%APPDATA%\RetroConnect\logs` folder.
+
 **Full screen:** click **⛶** at the end of the controls, press **F**, or
 double-click the video. Press **Esc** to go back.
 

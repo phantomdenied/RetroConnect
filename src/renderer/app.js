@@ -2105,6 +2105,10 @@ function renderVideoBar() {
       problem),
     !w.active && online ? h('button', { class: 'btn small primary', onclick: () => startTogether(c.where, c.id, c.name) }, `Watch with ${name}`) : null,
     w.active ? h('button', { class: 'btn small', onclick: () => act(() => rc.watchLeave()) }, 'Stop watching together') : null,
+    useMpv ? h('button', {
+      class: 'link-btn small', title: 'Black picture but sound plays? Try another way of drawing the video (some graphics cards need it).',
+      onclick: () => act(() => rc.playerSwitchMode(), { success: (r) => (r ? `Trying another way of drawing the video (${r.mode} of ${r.of}). It's remembered for next time.` : 'Done') }),
+    }, 'No picture?') : null,
     h('button', { class: 'btn small', title: 'Close the video', onclick: closeVideo }, '✕'));
 }
 
@@ -2212,6 +2216,7 @@ function setupVideoPlayer() {
   });
   setupVideoControls();
   rc.onPlayerProps((x) => { Object.assign(mpvProps, x); updateControls(); });
+  rc.onPlayerNotice((x) => toast(x.message));
   rc.onPlayerAction((x) => {
     mpvNow.playing = x.playing;
     mpvNow.position = x.position;

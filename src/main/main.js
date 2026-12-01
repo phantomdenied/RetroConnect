@@ -313,7 +313,7 @@ app.whenReady().then(async () => {
       ? path.join(process.env.LOCALAPPDATA, 'RetroConnect', 'RetroArch')
       : path.join(dataDir, 'RetroArch'),
   });
-  player = new PlayerWindow({ getWin: () => win, send, controller, tmpDir: tmpDirFor(dataDir), log: fileLog });
+  player = new PlayerWindow({ getWin: () => win, send, controller, tmpDir: tmpDirFor(dataDir), dataDir, log: fileLog });
   wireIpc();
   player.wire(handle);
   wireController();

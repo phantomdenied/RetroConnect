@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('rc', {
   playerClose: () => call('player:close'),
   playerControl: (op, value) => call('player:control', { op, value }),
   onPlayerProps: on('playerProps'),
+  playerSwitchMode: () => call('player:switchMode'),
+  onPlayerNotice: on('playerNotice'),
   playerFullscreen: (on) => call('player:fullscreen', on),
   playerRect: (r) => ipcRenderer.send('player:rect', r),
   onPlayerAction: on('playerAction'),

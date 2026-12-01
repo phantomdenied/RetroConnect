@@ -4,13 +4,14 @@
 // Videos page: the page tells us where that area is (player:rect) and we
 // follow it as the window moves, resizes, scrolls or changes page.
 
+const fs = require('fs');
 const path = require('path');
 const { BaseWindow, ipcMain } = require('electron');
-const { MpvPlayer, findMpv } = require('./mpv');
+const { MpvPlayer, findMpv, VIDEO_MODES } = require('./mpv');
 
 class PlayerWindow {
   /** getWin: () => the main BrowserWindow; send(channel, payload) to the page. */
-  constructor({ getWin, send, controller, tmpDir, log = () => {} }) {
+  constructor({ getWin, send, controller, tmpDir, dataDir = path.dirname(tmpDir), log = () => {} }) {
     this.getWin = getWin;
     this.send = send;
     this.controller = controller;
@@ -22,6 +23,41 @@ class PlayerWindow {
     this.rect = null; // { x, y, w, h, visible } in page (CSS) pixels
     this.full = false;
     this.current = null; // { where, id }
+    this.stateFile = path.join(dataDir, 'player.json');
+    this.logFile = path.join(dataDir, 'logs', 'mpv.log');
+    this.lastPos = { position: 0, playing: true };
+    this.mode = 0; // which way of drawing the picture works on this PC (see VIDEO_MODES)
+    try {
+      const m = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')).videoMode;
+      if (Number.isInteger(m) && VIDEO_MODES[m]) this.mode = m;
+    } catch { /* first time */ }
+  }
+
+  saveMode() {
+    try { fs.writeFileSync(this.stateFile, JSON.stringify({ videoMode: this.mode })); } catch { /* not important */ }
+  }
+
+  /**
+   * Switch to the next way of drawing the picture and reopen the video where it was.
+   * auto: the player noticed no picture appeared (only moves forward, never loops).
+   */
+  async switchMode(auto = false) {
+    if (auto && this.mode >= VIDEO_MODES.length - 1) return null;
+    const cur = this.current;
+    const p = this.player;
+    const at = p ? p.position : this.lastPos.position;
+    const playing = p ? !p.paused : this.lastPos.playing;
+    this.mode = (this.mode + 1) % VIDEO_MODES.length;
+    this.saveMode();
+    this.log(`video: switching to drawing mode ${this.mode + 1}${auto ? ' (no picture appeared)' : ''}`);
+    if (p) {
+      p.removeAllListeners();
+      p.on('error', () => {});
+      p.quit();
+      this.player = null;
+    }
+    if (cur) await this.open({ ...cur, at, playing });
+    return { mode: this.mode + 1, of: VIDEO_MODES.length };
   }
 
   available() { return Boolean(this.exe); }
@@ -51,15 +87,30 @@ class PlayerWindow {
     if (this.player && this.player.child) return this.player;
     const hwnd = this.win.getNativeWindowHandle();
     const wid = hwnd.length >= 8 ? hwnd.readBigUInt64LE(0).toString() : String(hwnd.readUInt32LE(0));
-    const p = new MpvPlayer({ exe: this.exe, wid, tmpDir: this.tmpDir });
+    try { fs.mkdirSync(path.dirname(this.logFile), { recursive: true }); } catch { /* the log is optional */ }
+    const p = new MpvPlayer({ exe: this.exe, wid, tmpDir: this.tmpDir, mode: this.mode, logFile: this.logFile });
+    p.on('novideo', () => {
+      this.switchMode(true).then((r) => {
+        if (r) this.send('playerNotice', { message: `The picture didn't show, so RetroConnect is trying another way of drawing it (${r.mode} of ${r.of}).` });
+        else this.send('playerNotice', { message: "The picture still didn't show. Click \"No picture?\" to try again, and send the file logs\\mpv.log to your buddy." });
+      }).catch((err) => this.log(`video: ${err.message}`));
+    });
     p.on('action', (x) => this.send('playerAction', x));
-    p.on('tick', (x) => this.send('playerTick', x));
+    p.on('tick', (x) => { this.lastPos = x; this.send('playerTick', x); });
     p.on('props', (x) => this.send('playerProps', x));
     p.on('failed', (x) => this.send('playerFailed', x));
     p.on('fullscreen', (how) => this.setFull(how === 'exit' ? false : !this.full));
     p.on('error', (err) => this.log(`mpv: ${err.message}`));
     p.on('exit', (code) => {
       if (this.player === p) this.player = null;
+      // The player crashed while showing a video: try the next way of drawing it.
+      if (this.current && code !== 0 && this.mode < VIDEO_MODES.length - 1) {
+        this.log(`video: player exited (${code}) in drawing mode ${this.mode + 1}`);
+        this.switchMode(true).then((r) => {
+          if (r) this.send('playerNotice', { message: `The video player stopped, so RetroConnect is trying another way of drawing the video (${r.mode} of ${r.of}).` });
+        }).catch((err) => this.send('playerFailed', { message: err.message, closed: true }));
+        return;
+      }
       if (this.current) {
         this.current = null;
         this.send('playerFailed', { message: `the player stopped (${code})`, closed: true });
@@ -92,6 +143,7 @@ class PlayerWindow {
       src = { url: `${client.base}/files/video/${id}`, headers: [`Authorization: Bearer ${cfg.sharedSecret}`] };
     }
     this.current = { where, id };
+    this.lastPos = { position: at || 0, playing };
     await p.load({ key: `${where}:${id}`, ...src, at, playing });
     this.place();
     return true;
@@ -104,7 +156,7 @@ class PlayerWindow {
 
   state() {
     const p = this.player;
-    return p && this.current ? { open: true, playing: !p.paused, position: p.position, duration: p.duration } : { open: false };
+    return p && this.current ? { open: true, playing: !p.paused, position: p.position, duration: p.duration, mode: this.mode + 1, picture: p.voConfigured } : { open: false };
   }
 
   async close() {
@@ -161,6 +213,7 @@ class PlayerWindow {
     handle('player:state', () => this.state());
     handle('player:close', () => this.close());
     handle('player:control', (x) => this.control(x || {}));
+    handle('player:switchMode', () => this.switchMode(false));
     handle('player:fullscreen', (on) => { this.setFull(on === undefined ? !this.full : Boolean(on)); return this.full; });
     ipcMain.on('player:rect', (_e, r) => this.setRect(r));
   }
