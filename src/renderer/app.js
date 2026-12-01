@@ -162,11 +162,15 @@ function render() {
   $('#nav-friend').textContent = S.buddy && S.buddy.nickname ? `${S.buddy.nickname}'s games` : "Friend's games";
   const newFiles = newIncomingCount();
   $('#nav-files').textContent = newFiles ? `Files (${newFiles})` : 'Files';
-  for (const v of ['games', 'friend', 'files', 'patcher', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
+  $('#nav-videos').textContent = S.watch && (S.watch.invite || S.watch.together) ? 'Videos 👥' : 'Videos';
+  // A video you watch alone pauses when you leave the page; watching together keeps going.
+  if (view !== 'videos' && vid.current && !(S.watch && S.watch.active) && !videoEl().paused) videoEl().pause();
+  for (const v of ['games', 'friend', 'files', 'videos', 'patcher', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'games') renderGames();
   if (view === 'friend') renderFriend();
   if (view === 'files') renderFiles();
+  if (view === 'videos') renderVideos();
   if (view === 'patcher') renderPatcher();
   if (view === 'buddy') renderConnect();
   if (view === 'settings') renderSettings();
@@ -1745,6 +1749,219 @@ function renderDrawer() {
       cheatSection(r)));
 }
 
+// ----- Videos page ---------------------------------------------------------------
+//
+// The <video> element lives in index.html and is never re-rendered (that would
+// stop playback); only the bar above it and the lists below are.
+
+const vid = { mine: null, buddy: null, buddyError: null, loadedAt: 0, loading: false, current: null };
+const DRIFT_S = 1.2; // follower jumps back in step past this
+// While we apply the buddy's play/pause/seek, the player's own events must not be sent back as ours.
+let remoteExpect = null; // { until, playing, position }
+let lastPosSent = 0;
+let lastDriftFix = 0;
+
+const videoEl = () => $('#video-el');
+const videoTitle = (name) => String(name || '').split('/').pop().replace(/\.[^.]+$/, '');
+
+function remote(playing, position, fn) {
+  remoteExpect = { until: Date.now() + 4000, playing, position };
+  fn();
+}
+
+async function loadVideos(force = false) {
+  if (vid.loading || (!force && Date.now() - vid.loadedAt < 10000)) return;
+  vid.loading = true;
+  try {
+    const online = S.buddy && S.buddy.status === 'online';
+    const [mine, buddy] = await Promise.allSettled([rc.myVideos(), online ? rc.buddyVideos() : Promise.resolve(null)]);
+    vid.mine = mine.status === 'fulfilled' ? mine.value : { dir: S.config.videosDir, videos: [], unplayable: 0, error: mine.reason && mine.reason.message };
+    vid.buddy = buddy.status === 'fulfilled' ? buddy.value : null;
+    vid.buddyError = buddy.status === 'rejected' ? (buddy.reason && buddy.reason.message) : null;
+    vid.loadedAt = Date.now();
+  } finally {
+    vid.loading = false;
+  }
+  if (view === 'videos') renderVideos();
+}
+
+function openVideo(where, id, name, { autoplay = true, at = null } = {}) {
+  const el = videoEl();
+  const src = `rcvideo://${where}/${id}`;
+  vid.current = { where, id, name };
+  $('#video-stage').hidden = false;
+  if (el.dataset.src !== src) { el.dataset.src = src; el.src = src; }
+  remote(autoplay, at, () => {
+    if (at !== null) el.currentTime = at;
+    if (autoplay) el.play().catch(() => {}); else el.pause();
+  });
+  renderVideoBar();
+  if (view === 'videos') renderVideos();
+  $('#video-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closeVideo() {
+  const el = videoEl();
+  el.pause();
+  el.removeAttribute('src');
+  el.dataset.src = '';
+  el.load();
+  vid.current = null;
+  $('#video-stage').hidden = true;
+  if (S.watch && S.watch.active) act(() => rc.watchLeave());
+  if (view === 'videos') renderVideos();
+}
+
+function startTogether(where, id, name) {
+  const el = videoEl();
+  const same = vid.current && vid.current.id === id;
+  act(async () => {
+    await rc.watchStart(where, id, name);
+    openVideo(where, id, name, { autoplay: false, at: same ? el.currentTime : 0 });
+    // Start from where we are, paused: press play once they've joined.
+    await rc.watchUpdate({ playing: false, position: same ? el.currentTime : 0, action: true });
+  }, { success: `Invited ${buddyName()}. Press play once they've joined.` });
+}
+
+function joinTogether() {
+  act(async () => {
+    const r = await rc.watchJoin();
+    view = 'videos';
+    render();
+    openVideo(r.video.where, r.video.id, r.video.name, { autoplay: r.playing, at: r.position });
+  });
+}
+
+function renderVideoBar() {
+  const c = vid.current;
+  if (!c) return;
+  const w = S.watch || {};
+  const name = buddyName();
+  const online = S.buddy && S.buddy.status === 'online';
+  let status;
+  if (w.active && w.together) status = `👥 Watching together with ${name}. Play, pause and skipping happen for both of you.`;
+  else if (w.active && w.leader) status = `👥 Waiting for ${name} to join. They got an invite.`;
+  else if (w.active) status = `👥 Joining ${name}…`;
+  else status = c.where === 'buddy' ? `Streaming from ${name}'s PC` : 'From your videos folder';
+  mount($('#video-bar'),
+    h('div', { style: 'min-width:0;flex:1' },
+      h('div', { class: 'title', title: c.name }, videoTitle(c.name)),
+      h('div', { class: 'muted small' }, status)),
+    !w.active && online ? h('button', { class: 'btn small primary', onclick: () => startTogether(c.where, c.id, c.name) }, `Watch with ${name}`) : null,
+    w.active ? h('button', { class: 'btn small', onclick: () => act(() => rc.watchLeave()) }, 'Stop watching together') : null,
+    h('button', { class: 'btn small', title: 'Close the video', onclick: closeVideo }, '✕'));
+}
+
+function renderVideos() {
+  loadVideos();
+  const name = buddyName();
+  const online = S.buddy && S.buddy.status === 'online';
+  const w = S.watch || {};
+  const busy = Boolean(S.busy);
+
+  const row = (where, v) => h('div', { class: `game${vid.current && vid.current.id === v.id ? ' selected' : ''}` },
+    h('span', { class: 'sys' }, '▶'),
+    h('div', { style: 'min-width:0' },
+      h('div', { class: 'title', title: v.name }, videoTitle(v.name)),
+      h('div', { class: 'meta' }, `${v.name.includes('/') ? `${v.name.split('/').slice(0, -1).join('/')} · ` : ''}${fmtBytes(v.size)}`)),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn small', onclick: () => openVideo(where, v.id, v.name) }, 'Watch'),
+      online ? h('button', { class: 'btn small primary', disabled: Boolean(w.active), onclick: () => startTogether(where, v.id, v.name) }, `Watch with ${name}`) : null));
+
+  const invite = w.invite ? h('div', { class: 'card video-invite' },
+    h('h2', {}, `${w.invite.by} wants to watch with you`),
+    h('p', { style: 'margin-top:0' }, h('b', {}, videoTitle(w.invite.video.name))),
+    h('button', { class: 'btn primary', onclick: joinTogether }, 'Join')) : null;
+
+  let theirsBody;
+  if (!S.buddy || S.buddy.status === 'unset') theirsBody = h('p', { class: 'muted' }, 'Connect to your friend first (Connect page).');
+  else if (!online) theirsBody = h('p', { class: 'muted' }, `${name} is offline. Their videos show up here when RetroConnect is open on their PC.`);
+  else if (vid.buddyError) theirsBody = h('p', { class: 'warn-text' }, vid.buddyError);
+  else if (!vid.buddy) theirsBody = h('p', { class: 'muted' }, 'Loading…');
+  else if (vid.buddy.old) theirsBody = h('p', { class: 'muted' }, `${name} needs to update RetroConnect to share videos.`);
+  else if (!vid.buddy.videos.length) theirsBody = h('p', { class: 'muted' }, `${name} hasn't shared any videos. They pick a folder on their Videos page.`);
+  else theirsBody = h('div', { class: 'games' }, vid.buddy.videos.map((v) => row('buddy', v)));
+  const theirs = h('div', { class: 'card' },
+    h('div', { class: 'row', style: 'justify-content:space-between' },
+      h('h2', { style: 'margin:0' }, `${name}'s videos`),
+      online ? h('button', { class: 'btn small', onclick: () => loadVideos(true) }, 'Refresh') : null),
+    theirsBody);
+
+  const m = vid.mine || { dir: S.config.videosDir, videos: [], unplayable: 0 };
+  const mine = h('div', { class: 'card' },
+    h('h2', {}, 'Your videos'),
+    h('p', { class: 'muted small', style: 'margin-top:0' },
+      m.dir ? ['Sharing ', h('b', {}, m.dir), ` with ${name}. Only videos in this folder are shared, nothing else on your PC. They play straight from here, no download.`]
+        : `Pick a folder of videos (tutorials, clips, anything) to share with ${name}. They watch them straight from your PC.`),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:12px' },
+      h('button', {
+        class: m.dir ? 'btn' : 'btn primary', disabled: busy,
+        onclick: () => act(async () => {
+          const d = await rc.pickFolder('Pick a folder of videos to share', S.config.videosDir || undefined);
+          if (!d) return;
+          await rc.saveSettings({ videosDir: d });
+          await loadVideos(true);
+        }),
+      }, m.dir ? 'Change folder' : 'Choose folder'),
+      m.dir ? h('button', { class: 'btn', onclick: () => act(() => rc.openVideosFolder()) }, 'Open folder') : null,
+      m.dir ? h('button', { class: 'btn', onclick: () => loadVideos(true) }, 'Refresh') : null,
+      m.dir ? h('button', {
+        class: 'btn', onclick: () => act(async () => { await rc.saveSettings({ videosDir: '' }); await loadVideos(true); }, { success: 'Stopped sharing videos' }),
+      }, 'Stop sharing') : null),
+    m.dir && !m.videos.length ? h('p', { class: 'muted' }, 'No videos in that folder yet. MP4 and WebM files work; add some and hit Refresh.') : null,
+    m.videos.length ? h('div', { class: 'games' }, m.videos.map((v) => row('me', v))) : null,
+    m.unplayable ? h('p', { class: 'muted small' }, `${m.unplayable} video${m.unplayable === 1 ? ' is' : 's are'} in a format the player can't show (AVI, WMV, FLV, MPG...). Convert to MP4 to share ${m.unplayable === 1 ? 'it' : 'them'}.`) : null);
+
+  mount($('#video-lists'), invite, theirs, mine);
+  renderVideoBar();
+}
+
+function setupVideoPlayer() {
+  const el = videoEl();
+  const fromRemote = () => {
+    const e = remoteExpect;
+    if (!e || Date.now() > e.until) return false;
+    const posOk = e.position === null || Math.abs(el.currentTime - e.position) < 1.5;
+    return el.paused === !e.playing && posOk;
+  };
+  const userAction = () => {
+    if (!S.watch || !S.watch.active || fromRemote()) return;
+    remoteExpect = null;
+    rc.watchUpdate({ playing: !el.paused, position: el.currentTime, action: true }).catch(() => {});
+  };
+  el.addEventListener('play', userAction);
+  el.addEventListener('pause', userAction);
+  el.addEventListener('seeked', userAction);
+  el.addEventListener('timeupdate', () => {
+    if (!S.watch || !S.watch.active || Date.now() - lastPosSent < 1000) return;
+    lastPosSent = Date.now();
+    rc.watchUpdate({ playing: !el.paused, position: el.currentTime }).catch(() => {});
+  });
+  el.addEventListener('error', () => {
+    if (!vid.current || !el.getAttribute('src')) return;
+    toast(`Can't play ${videoTitle(vid.current.name)}. The format may not be supported (MP4 and WebM work best), or the other PC went offline.`, 'error');
+  });
+  rc.onWatchApply((x) => {
+    if (!vid.current || vid.current.id !== x.video.id) {
+      view = 'videos';
+      render();
+      openVideo(x.video.where, x.video.id, x.video.name, { autoplay: x.playing, at: x.position });
+      return;
+    }
+    remote(x.playing, x.position, () => {
+      if (Math.abs(el.currentTime - x.position) > 0.5) el.currentTime = x.position;
+      if (x.playing) el.play().catch(() => {}); else el.pause();
+    });
+  });
+  rc.onWatchSync((x) => {
+    if (el.paused || Date.now() - lastDriftFix < 5000 || Math.abs(el.currentTime - x.position) <= DRIFT_S) return;
+    lastDriftFix = Date.now();
+    remote(true, x.position, () => { el.currentTime = x.position; });
+  });
+  rc.onWatchEnded((x) => toast(`${x.from} stopped watching together. The video stays open for you.`));
+  rc.onWatchInvite((x) => toast(`${x.from} wants to watch "${videoTitle(x.name)}" with you. Open the Videos page and click Join.`));
+}
+
 // ----- Patcher page -------------------------------------------------------------
 
 const pat = { file: null, info: null, patchName: null, romSha: null, hash: '', q: '', result: null, confirm: null, loading: false };
@@ -1909,6 +2126,7 @@ async function boot() {
     render();
   }));
   $('#buddy-card').addEventListener('click', () => { view = 'buddy'; render(); });
+  setupVideoPlayer();
   $('#activity-toggle').addEventListener('click', () => { const l = $('#log'); l.hidden = !l.hidden; });
 
   rc.onState((s) => {

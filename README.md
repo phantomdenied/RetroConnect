@@ -72,6 +72,12 @@ mismatched files. Then RetroArch launches and connects for both of you.
   texture packs, mods, whole folders). Your buddy sees it within seconds and chooses
   Download or Dismiss; it lands in a RetroConnect folder inside Downloads (changeable in Settings).
   Only the files you add are reachable, by hash; downloads resume and are checked.
+- **Videos** page: pick a folder of videos (MP4, WebM, MOV, MKV) and your buddy
+  can watch them straight from your PC, no download first, with seeking. Only
+  videos in that folder are reachable. **Watch with ...** invites your buddy to
+  watch together: once they join, play, pause and skipping happen for both of
+  you, whoever presses them, and the joiner is kept within about a second of
+  the person who started it.
 - **Game panel**: click a game for its cover, a short description (from Wikipedia)
   and its cheats, from RetroArch's cheat folder (one click downloads libretro's
   cheat database if it isn't there yet). Tick the cheats you want:

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: rcthumb:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: rcthumb:; media-src rcvideo:">
   <title>RetroConnect</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="theme-pixel.css" id="theme-css">
@@ -52,6 +52,7 @@
         <button class="nav-item active" data-view="games">Games</button>
         <button class="nav-item" data-view="friend" id="nav-friend">Friend's games</button>
         <button class="nav-item" data-view="files" id="nav-files">Files</button>
+        <button class="nav-item" data-view="videos" id="nav-videos">Videos</button>
         <button class="nav-item" data-view="patcher">Patcher</button>
         <button class="nav-item" data-view="buddy">Connect</button>
         <button class="nav-item" data-view="retroarch">RetroArch</button>
@@ -66,6 +67,14 @@
       <section id="view-games" class="view"></section>
       <section id="view-friend" class="view" hidden></section>
       <section id="view-files" class="view" hidden></section>
+      <section id="view-videos" class="view" hidden>
+        <div class="view-head"><h1>Videos</h1></div>
+        <div id="video-stage" class="card video-stage" hidden>
+          <div id="video-bar" class="video-bar"></div>
+          <video id="video-el" controls preload="metadata"></video>
+        </div>
+        <div id="video-lists"></div>
+      </section>
       <section id="view-patcher" class="view" hidden></section>
       <section id="view-buddy" class="view" hidden></section>
       <section id="view-retroarch" class="view" hidden></section>

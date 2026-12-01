@@ -109,6 +109,18 @@ The **Files** page is for anything that isn't a game: save files, manuals, pictu
   like **Files (1)**. Open it and click **Download**. It goes into your
   **Downloads** folder, inside a folder called **RetroConnect**. Click **Show** to find it.
 
+## Watching videos together
+
+The **Videos** page shows the videos I've shared. Click **Watch** to play one by
+yourself. It plays straight from my PC, so there's nothing to download.
+
+When I want us to watch together, you get a message and **Videos 👥** shows up in
+the menu. Open the Videos page and click **Join**. After that, either of us can
+pause, play or skip, and it happens on both screens.
+
+To share your own videos, click **Choose folder** under **Your videos** and pick
+the folder they're in.
+
 ## Cheats
 
 Click any game in the list and a panel opens on the right with a description and

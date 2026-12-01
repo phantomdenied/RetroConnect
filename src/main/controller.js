@@ -6,6 +6,7 @@
 // invite appear and clicks Join.
 
 const { EventEmitter } = require('events');
+const crypto = require('crypto');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -20,6 +21,7 @@ const invite = require('./invite');
 const raSetup = require('./retroarch-setup');
 const { fetchCoreFromBuildbot, HttpError, downloadFromHost } = require('./sync');
 const transfer = require('./transfer');
+const videos = require('./videos');
 const patcher = require('./patcher');
 const cheats = require('./cheats');
 const cheatcodes = require('./cheatcodes');
@@ -37,6 +39,7 @@ const { HostClient, Syncer, SyncError, compare } = require('./sync');
 
 const POLL_MS = 4000;
 const MANIFEST_REFRESH_MS = 30000;
+const WATCH_POLL_MS = 800; // how often the apps compare notes while watching together
 
 function isTailscaleIp(ip) {
   const m = /^100\.(\d+)\./.exec(ip);
@@ -142,6 +145,13 @@ class Controller extends EventEmitter {
     this.receivedFile = path.join(dataDir, 'received.json');
     this.received = { saved: {}, dismissed: [], ...transfer.readJson(this.receivedFile, {}) };
     this.incoming = []; // buddy's outbox, cleaned
+    // Videos: our shared folder, and watching together.
+    this.videos = new videos.VideoShelf(() => this.cfg && this.cfg.videosDir);
+    this.watch = null; // { party, video: { id, name, where: 'me'|'buddy' }, version, playing, position, posAt, leader }
+    this.buddyWatch = null; // the buddy's published state (cleaned)
+    this.together = false; // buddy is in our party right now
+    this.invitedParty = null; // last invite we announced
+    this.watchTimer = null;
     this.descriptions = new describe.DescriptionCache(path.join(dataDir, 'descriptions.json'));
     this.cheatState = null; // { romSha: [cheat indices switched on] }
     this.trash = trash;
@@ -163,6 +173,8 @@ class Controller extends EventEmitter {
 
   async dispose() {
     clearTimeout(this.pollTimer);
+    clearTimeout(this.watchTimer);
+    this.watchTimer = null;
     this.pollTimer = null;
     if (this.testListener) this.testListener.close();
     if (this.tsLogin && this.tsLogin.child) this.tsLogin.child.kill();
@@ -195,7 +207,8 @@ class Controller extends EventEmitter {
     if (this.server) await this.server.stop();
     this.server = null;
     this.serverError = null;
-    const wanted = this.cfg.sharedSecret && (this.cfg.shareLibrary || this.hosting || this.mySuggestion || this.outbox.items.length);
+    const wanted = this.cfg.sharedSecret && (this.cfg.shareLibrary || this.hosting || this.mySuggestion || this.outbox.items.length
+      || this.cfg.videosDir || this.watch);
     if (!wanted) return;
     try {
       const server = new SyncServer({
@@ -211,6 +224,8 @@ class Controller extends EventEmitter {
       server.onProbeBack = (addr, port) => netcheck.tcpReachable(addr, port);
       server.onSaveLookup = (sha) => this.lookupSave(sha);
       server.outbox = this.outbox;
+      server.videos = this.videos;
+      server.onWatchPoll = () => this.watchPublic();
       this.server = server;
     } catch (err) {
       this.serverError = err.code === 'EADDRINUSE'
@@ -256,6 +271,7 @@ class Controller extends EventEmitter {
       lag: this.lagInfo(),
       compat: this.compat,
       files: this.filesState(),
+      watch: this.watchView(),
       tailscale: {
         ...this.ts,
         canInstall: platforms.osName() === 'windows' || process.env.RETROCONNECT_ALLOW_TS_INSTALL === '1',
@@ -347,6 +363,7 @@ class Controller extends EventEmitter {
         discordUrl: config.isDiscordUrl(status.discord_url) ? status.discord_url : null,
       });
       this.noteIncoming(transfer.cleanIncoming(status.outbox), m.nickname || 'Your buddy');
+      if ('watch' in status) this.noteBuddyWatch(videos.cleanWatch(status.watch), m.nickname || 'Your buddy');
       if (sug && !(before.suggestion && before.suggestion.id === sug.id)) {
         this.emit('suggestion', sug);
         this.log(`${sug.from} suggests playing ${sug.rom.path}`);
@@ -706,6 +723,193 @@ class Controller extends EventEmitter {
       out.warnings.push({ kind: 'app', text: `${session.host_nickname} is on RetroConnect ${app}, you're on ${this.version}. Newer features may only work once you both update.` });
     }
     return out;
+  }
+
+  // ----- videos & watching together ---------------------------------------------
+
+  async myVideos() {
+    const r = await this.videos.list({ fresh: true });
+    return { dir: r.dir, unplayable: r.unplayable, videos: r.videos.map(({ id, name, size, mtime }) => ({ id, name, size, mtime })) };
+  }
+
+  async buddyVideos() {
+    try {
+      return videos.cleanVideoList(await this.client().getJson('/api/videos'));
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) return { videos: [], unplayable: 0, old: true };
+      throw err;
+    }
+  }
+
+  /** One of our shared videos, by id ({ path, type, size }), or null. */
+  async videoFile(id) {
+    return this.videos.lookup(String(id));
+  }
+
+  buddyName() {
+    return (this.buddy && this.buddy.nickname) || 'Your buddy';
+  }
+
+  /** What the window needs. */
+  watchView() {
+    const w = this.watch;
+    const bw = this.buddyWatch;
+    const invite = !w && bw && bw.leader ? {
+      party: bw.party, by: bw.by || this.buddyName(),
+      video: { id: bw.video.id, name: bw.video.name, where: bw.video.on === 'publisher' ? 'buddy' : 'me' },
+    } : null;
+    return {
+      active: Boolean(w),
+      party: w ? w.party : null,
+      video: w ? w.video : null,
+      leader: Boolean(w && w.leader),
+      together: Boolean(w && this.together),
+      playing: Boolean(w && w.playing),
+      invite,
+    };
+  }
+
+  /** Our state as the buddy sees it: "publisher" = on our PC. */
+  watchPublic() {
+    const w = this.watch;
+    if (!w) return null;
+    const position = w.playing ? w.position + (Date.now() - w.posAt) / 1000 : w.position;
+    return {
+      party: w.party,
+      video: { id: w.video.id, name: w.video.name, on: w.video.where === 'me' ? 'publisher' : 'peer' },
+      version: w.version,
+      playing: w.playing,
+      position: Math.max(0, position),
+      leader: w.leader,
+      by: this.cfg.nickname,
+    };
+  }
+
+  /** Start watching a video together; where is 'me' (our folder) or 'buddy' (theirs). */
+  async watchStart(where, id, name) {
+    if (!/^[0-9a-f]{24}$/.test(String(id)) || (where !== 'me' && where !== 'buddy')) throw new Error('Pick a video first');
+    if (where === 'me' && !(await this.videos.lookup(id))) throw new Error("That video isn't in your videos folder any more");
+    this.watch = {
+      party: crypto.randomBytes(6).toString('hex'),
+      video: { id, name: String(name || ''), where },
+      version: 1, playing: false, position: 0, posAt: Date.now(), leader: true,
+    };
+    this.together = false;
+    if (!this.server) await this.restartServer();
+    this.startWatchPoll();
+    this.log(`Invited ${this.buddyName()} to watch ${this.watch.video.name}`);
+    this.emitState();
+    return this.watchView();
+  }
+
+  /** Join the video our buddy invited us to. */
+  async watchJoin() {
+    const bw = this.buddyWatch;
+    if (!bw || !bw.leader) throw new Error(`${this.buddyName()} isn't watching anything right now`);
+    this.watch = {
+      party: bw.party,
+      video: { id: bw.video.id, name: bw.video.name, where: bw.video.on === 'publisher' ? 'buddy' : 'me' },
+      version: bw.version, playing: bw.playing, position: bw.position, posAt: Date.now(), leader: false,
+    };
+    this.together = true;
+    if (!this.server) await this.restartServer();
+    this.startWatchPoll();
+    this.log(`Watching ${this.watch.video.name} with ${this.buddyName()}`);
+    this.emitState();
+    return { ...this.watchView(), position: bw.position };
+  }
+
+  watchLeave() {
+    if (this.watch) this.log('Stopped watching together');
+    this.watch = null;
+    this.together = false;
+    clearTimeout(this.watchTimer);
+    this.watchTimer = null;
+    this.emitState();
+    return this.watchView();
+  }
+
+  /**
+   * From our player: the position every second or so, and action=true when
+   * the user pressed play/pause or seeked (that's what the buddy follows).
+   */
+  watchUpdate({ playing, position, action = false } = {}) {
+    const w = this.watch;
+    if (!w) return null;
+    const pos = Number(position);
+    if (Number.isFinite(pos) && pos >= 0) { w.position = pos; w.posAt = Date.now(); }
+    if (action) {
+      const theirs = this.buddyWatch && this.buddyWatch.party === w.party ? this.buddyWatch.version : 0;
+      w.version = Math.max(w.version, theirs) + 1;
+      w.playing = Boolean(playing);
+    } else if (typeof playing === 'boolean' && !w.playing && playing) {
+      // e.g. autoplay after joining: keep our idea of "playing" honest without starting a new action
+      w.playing = playing;
+    }
+    return null;
+  }
+
+  startWatchPoll() {
+    clearTimeout(this.watchTimer);
+    const tick = async () => {
+      if (!this.watch) return;
+      try {
+        const client = new HostClient(this.cfg.peerAddress, this.cfg.syncPort, this.cfg.sharedSecret, { timeoutMs: 2500 });
+        const t0 = Date.now();
+        const raw = await client.getJson('/api/watch');
+        this.watchRtt = Date.now() - t0;
+        this.noteBuddyWatch(videos.cleanWatch(raw), this.buddyName());
+      } catch { /* a missed beat; try again */ }
+      if (this.watch) this.watchTimer = setTimeout(tick, WATCH_POLL_MS);
+    };
+    this.watchTimer = setTimeout(tick, 0);
+  }
+
+  /** Handle the buddy's watch state (from the fast watch poll or the regular status poll). */
+  noteBuddyWatch(bw, who) {
+    const prev = this.buddyWatch;
+    this.buddyWatch = bw;
+    const w = this.watch;
+    if (!w) {
+      if (bw && bw.leader && bw.party !== this.invitedParty) {
+        this.invitedParty = bw.party;
+        this.log(`${who} wants to watch ${bw.video.name} with you`);
+        this.emit('watchInvite', { from: bw.by || who, name: bw.video.name });
+      }
+      if ((prev && prev.party) !== (bw && bw.party)) this.emitState();
+      return;
+    }
+    const inParty = Boolean(bw && bw.party === w.party);
+    if (inParty !== this.together) {
+      this.together = inParty;
+      if (inParty) {
+        this.log(`${who} joined`);
+      } else if (!w.leader) {
+        // Whoever started it stopped: it's over.
+        this.log(`${who} stopped watching`);
+        this.emit('watchEnded', { from: who });
+        this.watch = null;
+        clearTimeout(this.watchTimer);
+        this.watchTimer = null;
+      } else {
+        this.log(`${who} left`);
+      }
+      this.emitState();
+    }
+    if (!inParty || !this.watch) return;
+    // The newer action wins; on a tie the leader's choice stands.
+    const theirsWins = bw.version > w.version || (bw.version === w.version && bw.leader && !w.leader && bw.playing !== w.playing);
+    const ahead = (this.watchRtt || 0) / 2000; // their position is this old when we see it
+    if (theirsWins) {
+      w.version = bw.version;
+      w.playing = bw.playing;
+      w.position = bw.position + (bw.playing ? ahead : 0);
+      w.posAt = Date.now();
+      this.emit('watchApply', { playing: w.playing, position: w.position, video: w.video });
+      this.emitState();
+    } else if (!w.leader && bw.leader && bw.playing && w.playing) {
+      this.emit('watchSync', { position: bw.position + ahead });
+    }
   }
 
   // ----- sending files ----------------------------------------------------------

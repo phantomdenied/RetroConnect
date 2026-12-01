@@ -5,7 +5,11 @@ const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Notification, pro
 const fs = require('fs');
 
 // rcthumb://cover/<rom sha> serves cached box art to the window.
-protocol.registerSchemesAsPrivileged([{ scheme: 'rcthumb', privileges: { standard: true, secure: true } }]);
+// rcvideo://me/<id> and rcvideo://buddy/<id> stream shared videos (with seeking) to the player.
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'rcthumb', privileges: { standard: true, secure: true } },
+  { scheme: 'rcvideo', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
+]);
 const path = require('path');
 const { Controller } = require('./controller');
 const config = require('./config');
@@ -177,6 +181,19 @@ function wireIpc() {
   handle('tailscale:cancel', () => controller.cancelTailscaleLogin());
   handle('tailscale:start', () => controller.startTailscale());
   handle('tailscale:usePeer', (ip) => controller.useTailscalePeer(ip));
+  handle('videos:mine', () => controller.myVideos());
+  handle('videos:buddy', () => controller.buddyVideos());
+  handle('videos:openFolder', async () => {
+    const dir = controller.cfg.videosDir;
+    if (!dir) throw new Error('Pick a videos folder first');
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+    return true;
+  });
+  handle('watch:start', (where, id, name) => controller.watchStart(String(where), String(id), String(name || '')));
+  handle('watch:join', () => controller.watchJoin());
+  handle('watch:leave', () => controller.watchLeave());
+  handle('watch:update', (u) => controller.watchUpdate(u || {}));
   handle('dialog:folder', async (title, defaultPath) => {
     const r = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
     return r.canceled ? null : r.filePaths[0];
@@ -224,6 +241,17 @@ function wireController() {
     send('suggestion', sug);
     if (Notification.isSupported() && !(win && win.isFocused())) {
       const n = new Notification({ title: `${sug.from} suggests a game`, body: path.basename(sug.rom.path) });
+      n.on('click', () => { if (win) { win.show(); win.focus(); } });
+      n.show();
+    }
+  });
+  controller.on('watchApply', (x) => send('watchApply', x));
+  controller.on('watchSync', (x) => send('watchSync', x));
+  controller.on('watchEnded', (x) => send('watchEnded', x));
+  controller.on('watchInvite', (info) => {
+    send('watchInvite', info);
+    if (Notification.isSupported() && !(win && win.isFocused())) {
+      const n = new Notification({ title: `${info.from} wants to watch a video with you`, body: info.name });
       n.on('click', () => { if (win) { win.show(); win.focus(); } });
       n.show();
     }
@@ -294,6 +322,7 @@ app.whenReady().then(async () => {
     if (!file) return new Response('', { status: 404 });
     return new Response(await fs.promises.readFile(file), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' } });
   });
+  protocol.handle('rcvideo', (req) => serveVideo(req));
   createWindow();
   // Quietly look for a new version shortly after start, then every 6 hours.
   const check = () => { if (controller.updateFeed()) controller.checkForUpdates().catch(() => {}); };
@@ -306,3 +335,38 @@ app.on('window-all-closed', async () => {
   if (controller) await controller.dispose();
   app.quit();
 });
+
+/** Stream a shared video to the player, honouring Range so seeking works. */
+async function serveVideo(req) {
+  const { Readable } = require('stream');
+  const { parseRange } = require('./videos');
+  const { HttpError } = require('./sync');
+  const url = new URL(req.url);
+  const id = url.pathname.replace(/^\//, '');
+  if (!/^[0-9a-f]{24}$/.test(id)) return new Response('', { status: 404 });
+  const rangeHeader = req.headers.get('range');
+  try {
+    if (url.hostname === 'me') {
+      const v = await controller.videoFile(id);
+      if (!v) return new Response('', { status: 404 });
+      const { size } = await fs.promises.stat(v.path);
+      const range = parseRange(rangeHeader, size);
+      if (range && range.invalid) return new Response('', { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+      const start = range ? range.start : 0;
+      const end = range ? range.end : size - 1;
+      const headers = { 'Content-Type': v.type, 'Content-Length': String(size ? end - start + 1 : 0), 'Accept-Ranges': 'bytes' };
+      if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+      const body = size ? Readable.toWeb(fs.createReadStream(v.path, { start, end })) : null;
+      return new Response(body, { status: range ? 206 : 200, headers });
+    }
+    if (url.hostname === 'buddy') {
+      const res = await controller.client().open(`/files/video/${id}`, rangeHeader ? { Range: rangeHeader } : {});
+      const headers = {};
+      for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) if (res.headers[k]) headers[k] = res.headers[k];
+      return new Response(Readable.toWeb(res), { status: res.statusCode, headers });
+    }
+    return new Response('', { status: 404 });
+  } catch (err) {
+    return new Response(String(err.message || err), { status: err instanceof HttpError ? err.status : 502 });
+  }
+}

@@ -53,6 +53,7 @@ function defaults() {
     discordUrl: '', // invite or channel link for the Discord you both hang out in
     updateFeedUrl: '', // public JSON announcing new versions (overrides the built-in one)
     receiveDir: '', // where files your buddy sends you go; empty = Downloads\RetroConnect
+    videosDir: '', // folder of videos to share and watch together; empty = none
   };
 }
 
@@ -114,6 +115,7 @@ function normalize(raw = {}) {
   if (cfg.discordUrl && !/^[a-z]+:\/\//i.test(cfg.discordUrl)) cfg.discordUrl = `https://${cfg.discordUrl}`;
   cfg.updateFeedUrl = String(cfg.updateFeedUrl || '').trim();
   cfg.receiveDir = String(cfg.receiveDir || '').trim();
+  cfg.videosDir = String(cfg.videosDir || '').trim();
   if (!THEMES.includes(cfg.theme)) cfg.theme = 'pixel';
   return validate(cfg);
 }
