@@ -12,7 +12,7 @@ code that starts with `RC1-`. You'll need it in step 9.
 1. Click this link:
    **https://github.com/phantomdenied/RetroConnect/releases/latest/download/RetroConnect-Setup.exe**
 
-2. Wait for it to finish downloading. It's big (about 120 MB).
+2. Wait for it to finish downloading. It's big (about 160 MB).
 
 
 ## Step 2: Install it (and the scary warning)
