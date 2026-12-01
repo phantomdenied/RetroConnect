@@ -183,6 +183,8 @@ function wireIpc() {
   handle('tailscale:usePeer', (ip) => controller.useTailscalePeer(ip));
   handle('videos:mine', () => controller.myVideos());
   handle('videos:buddy', () => controller.buddyVideos());
+  handle('videos:info', (where, id) => (String(where) === 'buddy' ? controller.buddyVideoInfo(String(id)) : controller.videoInfo(String(id))));
+  handle('videos:fix', (id) => controller.fixVideo(String(id)));
   handle('videos:openFolder', async () => {
     const dir = controller.cfg.videosDir;
     if (!dir) throw new Error('Pick a videos folder first');

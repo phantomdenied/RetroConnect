@@ -78,6 +78,13 @@ mismatched files. Then RetroArch launches and connects for both of you.
   watch together: once they join, play, pause and skipping happen for both of
   you, whoever presses them, and the joiner is kept within about a second of
   the person who started it.
+  Videos whose sound the player can't play (AC-3/Dolby, DTS: common in
+  Blu-ray rips; the volume button is greyed out) or whose picture it can't
+  show (HEVC, XviD, VC-1) get a **Fix sound** / **Convert it** button. It uses
+  ffmpeg (found on your PC, or downloaded once, about 100 MB) to convert just
+  the sound to AAC, copying the picture untouched (a minute or two for a
+  movie), or the picture too when needed (slow). The result keeps the name, as
+  .mp4; the original goes to the Recycle Bin.
 - **Game panel**: click a game for its cover, a short description (from Wikipedia)
   and its cheats, from RetroArch's cheat folder (one click downloads libretro's
   cheat database if it isn't there yet). Tick the cheats you want:

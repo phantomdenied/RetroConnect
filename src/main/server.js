@@ -16,6 +16,7 @@
 //   GET /api/videos            videos in the folder the user shares
 //   GET /files/video/<id>      one of those videos (byte ranges, for seeking)
 //   GET /api/watch             our "watch together" state ({} when not watching)
+//   GET /api/video-info/<id>   whether that video plays as is (checked with our ffmpeg)
 //
 // Files are only looked up by hash from our own scan, so nobody can ask for
 // arbitrary paths. `Range: bytes=N-` is honoured so downloads can resume.
@@ -51,6 +52,7 @@ class SyncServer {
     this.index = null; // Map "kind:sha" -> absolute path
     this.videos = null; // videos.VideoShelf: the shared video folder
     this.onWatchPoll = null; // () => our watch-together state, or null
+    this.onVideoInfo = null; // (id) => Promise<{ fix, why, ... }>
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((err) => {
         if (!res.headersSent) this.json(res, 500, { error: String(err.message || err) });
@@ -147,6 +149,8 @@ class SyncServer {
       return this.json(res, 200, this.videos ? await this.videos.publicList() : { videos: [], unplayable: 0 });
     }
     if (url === '/api/watch') return this.json(res, 200, (this.onWatchPoll && this.onWatchPoll()) || {});
+    const vinfo = /^\/api\/video-info\/([0-9a-f]{24})$/.exec(url);
+    if (vinfo) return this.json(res, 200, this.onVideoInfo ? await this.onVideoInfo(vinfo[1]) : { unknown: true });
     const vid = VIDEO_ROUTE.exec(url);
     if (vid) {
       const v = this.videos ? await this.videos.lookup(vid[1]) : null;

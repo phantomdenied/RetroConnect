@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld('rc', {
   myVideos: () => call('videos:mine'),
   buddyVideos: () => call('videos:buddy'),
   openVideosFolder: () => call('videos:openFolder'),
+  videoInfo: (where, id) => call('videos:info', where, id),
+  fixVideo: (id) => call('videos:fix', id),
   watchStart: (where, id, name) => call('watch:start', where, id, name),
   watchJoin: () => call('watch:join'),
   watchLeave: () => call('watch:leave'),

@@ -121,6 +121,10 @@ pause, play or skip, and it happens on both screens.
 To share your own videos, click **Choose folder** under **Your videos** and pick
 the folder they're in.
 
+**No sound (the volume button is greyed out)?** Some videos have sound the
+player can't play. A line above the video says so. If it's your video, click
+**Fix sound** and wait a minute or two. If it's mine, tell me and I'll fix it.
+
 ## Cheats
 
 Click any game in the list and a panel opens on the right with a description and

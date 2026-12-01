@@ -1754,7 +1754,7 @@ function renderDrawer() {
 // The <video> element lives in index.html and is never re-rendered (that would
 // stop playback); only the bar above it and the lists below are.
 
-const vid = { mine: null, buddy: null, buddyError: null, loadedAt: 0, loading: false, current: null, open: { me: new Set(), buddy: new Set() } };
+const vid = { mine: null, buddy: null, buddyError: null, loadedAt: 0, loading: false, current: null, open: { me: new Set(), buddy: new Set() }, info: {} };
 const DRIFT_S = 1.2; // follower jumps back in step past this
 // While we apply the buddy's play/pause/seek, the player's own events must not be sent back as ours.
 let remoteExpect = null; // { until, playing, position }
@@ -1845,6 +1845,40 @@ function openVideo(where, id, name, { autoplay = true, at = null } = {}) {
   renderVideoBar();
   if (view === 'videos') renderVideos();
   $('#video-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  checkVideo(where, id);
+}
+
+/** Ask (our app or the buddy's) whether this video plays with sound as is. */
+async function checkVideo(where, id) {
+  const key = `${where}:${id}`;
+  if (vid.info[key]) return;
+  vid.info[key] = { checking: true };
+  try {
+    vid.info[key] = await rc.videoInfo(where, id);
+  } catch {
+    vid.info[key] = { unknown: true };
+  }
+  if (vid.current && vid.current.id === id) renderVideoBar();
+}
+
+function fixVideo(c, info) {
+  const file = c.name.split('/').pop();
+  const all = info.fix === 'all';
+  const ok = window.confirm(`${all ? 'Convert' : 'Fix the sound in'} ${file}?\n\n${info.why || ''}\n\n` +
+    (all
+      ? 'RetroConnect converts the picture and sound to formats the player handles. This takes a long time: roughly as long as the video itself.'
+      : "RetroConnect converts just the sound to AAC; the picture is copied untouched, so it's quick (a minute or two for a movie) and looks the same.") +
+    '\n\nThe original goes to the Recycle Bin. You need about as much free space as the video takes.' +
+    (info.needFfmpeg ? '\n\nFirst RetroConnect downloads ffmpeg, the free converter it uses (about 100 MB, once).' : ''));
+  if (!ok) return;
+  closeVideo();
+  act(async () => {
+    const r = await rc.fixVideo(c.id);
+    vid.info = {};
+    await loadVideos(true);
+    if (r && r.id) openVideo('me', r.id, r.name, { autoplay: false });
+    return r;
+  }, { success: (r) => (r && r.already ? 'That video already plays with sound.' : `Fixed ${videoTitle(r.name)}. The original is in the Recycle Bin.`) });
 }
 
 function closeVideo() {
@@ -1890,10 +1924,22 @@ function renderVideoBar() {
   else if (w.active && w.leader) status = `👥 Waiting for ${name} to join. They got an invite.`;
   else if (w.active) status = `👥 Joining ${name}…`;
   else status = c.where === 'buddy' ? `Streaming from ${name}'s PC` : 'From your videos folder';
+  const info = vid.info[`${c.where}:${c.id}`] || {};
+  let problem = null;
+  if (info.fix && c.where === 'me') {
+    problem = h('div', { class: 'warn-text small' }, `🔇 ${info.why} `,
+      h('button', { class: 'btn small warn', disabled: Boolean(S.busy), onclick: () => fixVideo(c, info) }, info.fix === 'all' ? 'Convert it' : 'Fix sound'));
+  } else if (info.fix) {
+    problem = h('div', { class: 'warn-text small' }, `🔇 ${info.why} Ask ${name} to click "Fix sound" on this video on their Videos page.`);
+  } else if (info.needFfmpeg && c.where === 'me') {
+    problem = h('div', { class: 'muted small' }, 'No sound, or no picture? ',
+      h('button', { class: 'btn small', disabled: Boolean(S.busy), onclick: () => fixVideo(c, { fix: 'audio', why: '', needFfmpeg: true }) }, 'Check and fix this video'));
+  }
   mount($('#video-bar'),
     h('div', { style: 'min-width:0;flex:1' },
       h('div', { class: 'title', title: c.name }, videoTitle(c.name)),
-      h('div', { class: 'muted small' }, status)),
+      h('div', { class: 'muted small' }, status),
+      problem),
     !w.active && online ? h('button', { class: 'btn small primary', onclick: () => startTogether(c.where, c.id, c.name) }, `Watch with ${name}`) : null,
     w.active ? h('button', { class: 'btn small', onclick: () => act(() => rc.watchLeave()) }, 'Stop watching together') : null,
     h('button', { class: 'btn small', title: 'Close the video', onclick: closeVideo }, '✕'));

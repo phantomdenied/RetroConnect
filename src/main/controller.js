@@ -22,6 +22,7 @@ const raSetup = require('./retroarch-setup');
 const { fetchCoreFromBuildbot, HttpError, downloadFromHost } = require('./sync');
 const transfer = require('./transfer');
 const videos = require('./videos');
+const mediafix = require('./mediafix');
 const patcher = require('./patcher');
 const cheats = require('./cheats');
 const cheatcodes = require('./cheatcodes');
@@ -152,6 +153,8 @@ class Controller extends EventEmitter {
     this.together = false; // buddy is in our party right now
     this.invitedParty = null; // last invite we announced
     this.watchTimer = null;
+    this.toolsDir = path.join(dataDir, 'tools');
+    this.videoInfoCache = new Map(); // video id -> what (if anything) needs fixing
     this.descriptions = new describe.DescriptionCache(path.join(dataDir, 'descriptions.json'));
     this.cheatState = null; // { romSha: [cheat indices switched on] }
     this.trash = trash;
@@ -226,6 +229,7 @@ class Controller extends EventEmitter {
       server.outbox = this.outbox;
       server.videos = this.videos;
       server.onWatchPoll = () => this.watchPublic();
+      server.onVideoInfo = (id) => this.videoInfo(id).catch((err) => ({ unknown: true, error: err.message }));
       this.server = server;
     } catch (err) {
       this.serverError = err.code === 'EADDRINUSE'
@@ -739,6 +743,81 @@ class Controller extends EventEmitter {
       if (err instanceof HttpError && err.status === 404) return { videos: [], unplayable: 0, old: true };
       throw err;
     }
+  }
+
+  // ----- making videos play (wrong sound/picture format) -----------------------
+
+  ffmpegPath() {
+    return this.ffmpegOverride || mediafix.findFfmpeg(this.toolsDir);
+  }
+
+  /**
+   * Does our video play as is? { fix: null|'audio'|'all', why, audio, video }
+   * or { unknown: true, needFfmpeg: true } when there's no ffmpeg to check with.
+   */
+  async videoInfo(id) {
+    const v = await this.videos.lookup(id);
+    if (!v) throw new Error("That video isn't in your videos folder any more");
+    const key = `${v.id}`;
+    if (this.videoInfoCache.has(key)) return this.videoInfoCache.get(key);
+    const ffmpeg = this.ffmpegPath();
+    if (!ffmpeg) return { unknown: true, needFfmpeg: true };
+    const a = await mediafix.probe(ffmpeg, v.path);
+    const info = { fix: a.fix, why: a.why, audio: a.audio, video: a.video, duration: a.duration };
+    this.videoInfoCache.set(key, info);
+    return info;
+  }
+
+  /** The same, asked of our buddy's app for one of their videos. */
+  async buddyVideoInfo(id) {
+    try {
+      const r = await this.client().getJson(`/api/video-info/${id}`);
+      return {
+        fix: r.fix === 'audio' || r.fix === 'all' ? r.fix : null,
+        why: typeof r.why === 'string' ? r.why.slice(0, 300) : null,
+        unknown: Boolean(r.unknown),
+      };
+    } catch {
+      return { unknown: true };
+    }
+  }
+
+  /** Convert one of our videos so it plays with sound (downloads ffmpeg first if needed). */
+  async fixVideo(id) {
+    if (this.watch && this.watch.video.id === id) throw new Error('Stop watching together first, then fix it');
+    return this.withBusy('Fixing video', async () => {
+      const v = await this.videos.lookup(id);
+      if (!v) throw new Error("That video isn't in your videos folder any more");
+      let ffmpeg = this.ffmpegPath();
+      if (!ffmpeg) {
+        this.log('Getting ffmpeg (used to convert videos), about 100 MB');
+        const ri = require('./retroarch-installer');
+        ffmpeg = await mediafix.installFfmpeg(this.toolsDir, {
+          download: (url, dest, onP) => ri.download(url, dest, onP, this.fetchImpl || globalThis.fetch),
+          extract: (zip, dest) => ri.extract(zip, dest),
+          onProgress: (p) => this.progress({ label: p.label, done: p.done || 0, total: p.total || 1 }),
+        });
+      }
+      const a = await mediafix.probe(ffmpeg, v.path);
+      if (!a.fix) {
+        this.videoInfoCache.delete(v.id);
+        return { name: v.name, already: true };
+      }
+      const label = a.fix === 'all' ? `Converting ${path.basename(v.name)}` : `Fixing the sound in ${path.basename(v.name)}`;
+      this.log(`${label} (${a.why})`);
+      const out = await mediafix.fix(ffmpeg, v.path, {
+        mode: a.fix,
+        duration: a.duration,
+        remove: this.trash,
+        onProgress: (f) => this.progress({ label, done: Math.round(f * 1000), total: 1000 }),
+      });
+      this.videoInfoCache.delete(v.id);
+      this.videos.cache = null;
+      const list = await this.videos.list({ fresh: true });
+      const fixed = list.videos.find((x) => x.path === out);
+      this.log(`Fixed ${path.basename(out)}. The original is in the Recycle Bin.`);
+      return { name: fixed ? fixed.name : path.basename(out), id: fixed ? fixed.id : null, mode: a.fix };
+    });
   }
 
   /** One of our shared videos, by id ({ path, type, size }), or null. */

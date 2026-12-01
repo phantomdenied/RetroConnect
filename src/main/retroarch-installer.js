@@ -147,4 +147,4 @@ async function install({ installDir, release = null, onProgress = null, log = ()
   }
 }
 
-module.exports = { latestStable, install, installedVersion, compareVersions, extract, sevenZipPath, archiveUrl, STABLE_INDEX };
+module.exports = { latestStable, install, installedVersion, compareVersions, extract, sevenZipPath, archiveUrl, download, STABLE_INDEX };

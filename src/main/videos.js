@@ -89,7 +89,7 @@ class VideoShelf {
 
   /** What goes over the network: no local paths. */
   async publicList() {
-    const r = await this.list();
+    const r = await this.list({ fresh: true }); // only asked when the page is opened or refreshed
     return { videos: r.videos.map(({ id, name, size, mtime }) => ({ id, name, size, mtime })), unplayable: r.unplayable };
   }
 }
