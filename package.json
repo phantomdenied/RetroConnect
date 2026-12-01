@@ -1,7 +1,7 @@
 {
   "name": "retroconnect",
   "productName": "RetroConnect",
-  "version": "0.7.15",
+  "version": "0.7.16",
   "description": "Play RetroArch netplay with a friend: the host's exact core and ROM are synced to the guest automatically.",
   "main": "src/main/main.js",
   "author": {
@@ -18,7 +18,8 @@
   },
   "dependencies": {
     "7zip-bin": "5.2.0",
-    "fflate": "0.8.3"
+    "fflate": "0.8.3",
+    "koffi": "2.16.3"
   },
   "devDependencies": {
     "@fontsource/orbitron": "^5.3.0",
@@ -32,7 +33,10 @@
     "productName": "RetroConnect",
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/koffi/build/koffi/!(win32_x64)/**",
+      "!node_modules/koffi/src/**",
+      "!node_modules/koffi/doc/**"
     ],
     "directories": {
       "output": "dist",
@@ -55,7 +59,8 @@
       "artifactName": "${productName}-Portable.${ext}"
     },
     "asarUnpack": [
-      "node_modules/7zip-bin/**"
+      "node_modules/7zip-bin/**",
+      "node_modules/koffi/**"
     ],
     "extraResources": [
       {

@@ -6,7 +6,40 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BaseWindow, ipcMain } = require('electron');
+const { app, BaseWindow, ipcMain, screen } = require('electron');
+const nativeWindow = require('./native-window');
+
+/**
+ * Backup video window, for when the plain Windows one can't be made: a see-through
+ * Electron window (see-through so Chromium's own drawing doesn't cover mpv's).
+ */
+class ElectronVideoWindow {
+  constructor(main) {
+    this.dip = true; // bounds in Electron's screen units, not physical pixels
+    this.w = new BaseWindow({
+      parent: main, show: false, frame: false, skipTaskbar: true, resizable: false, movable: false,
+      minimizable: false, maximizable: false, hasShadow: false, focusable: true, transparent: true, backgroundColor: '#00000000',
+      width: 320, height: 180, title: 'RetroConnect video',
+    });
+  }
+
+  id() {
+    const h = this.w.getNativeWindowHandle();
+    return h.length >= 8 ? h.readBigUInt64LE(0).toString() : String(h.readUInt32LE(0));
+  }
+
+  alive() { return !this.w.isDestroyed(); }
+
+  setBounds(b) { if (this.alive()) this.w.setBounds(b); }
+
+  isVisible() { return this.alive() && this.w.isVisible(); }
+
+  show() { if (this.alive()) this.w.showInactive(); }
+
+  hide() { if (this.alive()) this.w.hide(); }
+
+  destroy() { if (this.alive()) this.w.destroy(); }
+}
 const { MpvPlayer, findMpv, VIDEO_MODES } = require('./mpv');
 
 // After mpv's ways of drawing comes the app's basic built-in player (no mpv):
@@ -79,13 +112,18 @@ class PlayerWindow {
   ensureWindow() {
     const main = this.getWin();
     if (!main || main.isDestroyed()) throw new Error('The app window is closed');
-    if (this.win && !this.win.isDestroyed()) return;
-    this.win = new BaseWindow({
-      parent: main, show: false, frame: false, skipTaskbar: true, resizable: false, movable: false,
-      minimizable: false, maximizable: false, hasShadow: false, focusable: true, transparent: true, backgroundColor: '#00000000',
-      width: 320, height: 180, title: 'RetroConnect video',
-    });
-    this.win.on('closed', () => { this.win = null; });
+    if (this.win && this.win.alive()) return;
+    this.win = null;
+    if (process.platform === 'win32' && process.env.RETROCONNECT_VIDEO_WINDOW !== 'electron') {
+      try {
+        this.win = new nativeWindow.NativeVideoWindow(main.getNativeWindowHandle());
+      } catch (err) {
+        this.log(`video: plain video window not available (${err.message}), using the Electron one`);
+      }
+    }
+    if (!this.win) this.win = new ElectronVideoWindow(main);
+    if (this.followWired) return;
+    this.followWired = true;
     const follow = () => this.place();
     for (const ev of ['move', 'moved', 'resize', 'resized', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) main.on(ev, follow);
     main.on('minimize', () => this.place());
@@ -100,8 +138,7 @@ class PlayerWindow {
     if (this.basic()) throw new Error('The basic player is chosen');
     this.ensureWindow();
     if (this.player && this.player.child) return this.player;
-    const hwnd = this.win.getNativeWindowHandle();
-    const wid = hwnd.length >= 8 ? hwnd.readBigUInt64LE(0).toString() : String(hwnd.readUInt32LE(0));
+    const wid = this.win.id();
     try { fs.mkdirSync(path.dirname(this.logFile), { recursive: true }); } catch { /* the log is optional */ }
     const p = new MpvPlayer({ exe: this.exe, wid, tmpDir: this.tmpDir, mode: this.mode, logFile: this.logFile });
     p.on('novideo', () => {
@@ -161,7 +198,7 @@ class PlayerWindow {
     this.lastPos = { position: at || 0, playing };
     try {
       const gpu = app.getGPUFeatureStatus ? app.getGPUFeatureStatus() : {};
-      this.log(`video: open (${where}) drawing mode ${this.mode + 1}, app drawing ${gpu.gpu_compositing || '?'}, window ${JSON.stringify(this.win && !this.win.isDestroyed() ? this.win.getBounds() : null)}`);
+      this.log(`video: open (${where}) drawing mode ${this.mode + 1}, app drawing ${gpu.gpu_compositing || '?'}, ${this.win && this.win.dip ? 'Electron' : 'plain'} video window`);
     } catch { /* logging only */ }
     await p.load({ key: `${where}:${id}`, ...src, at, playing });
     this.place();
@@ -210,7 +247,7 @@ class PlayerWindow {
   /** Line the player window up with the page's video area (or hide it). */
   place() {
     const w = this.win;
-    if (!w || w.isDestroyed()) return;
+    if (!w || !w.alive()) return;
     const main = this.getWin();
     const r = this.rect;
     const show = Boolean(this.current && main && !main.isDestroyed() && !main.isMinimized() && main.isVisible() &&
@@ -221,8 +258,9 @@ class PlayerWindow {
     }
     const c = main.getContentBounds();
     const z = main.webContents.getZoomFactor() || 1;
-    w.setBounds({ x: Math.round(c.x + r.x * z), y: Math.round(c.y + r.y * z), width: Math.round(r.w * z), height: Math.round(r.h * z) });
-    if (!w.isVisible()) w.showInactive();
+    const dip = { x: Math.round(c.x + r.x * z), y: Math.round(c.y + r.y * z), width: Math.round(r.w * z), height: Math.round(r.h * z) };
+    w.setBounds(w.dip ? dip : screen.dipToScreenRect(main, dip));
+    if (!w.isVisible()) w.show();
   }
 
   wire(handle) {
@@ -241,7 +279,7 @@ class PlayerWindow {
     this.current = null;
     if (this.player) this.player.quit();
     this.player = null;
-    if (this.win && !this.win.isDestroyed()) this.win.destroy();
+    if (this.win) this.win.destroy();
     this.win = null;
   }
 }
