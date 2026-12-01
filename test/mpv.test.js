@@ -91,6 +91,33 @@ test('full screen keys, errors and exit come through as events', async () => {
   await assert.rejects(p.command('stop'), /isn't running/);
 });
 
+test('control bar: volume, mute, subtitles, sound track and seeking; tracks reported', async () => {
+  const f = fakeMpv();
+  const p = new MpvPlayer({ exe: 'mpv.exe', wid: '1', tmpDir: tmp(), spawnImpl: f.spawnImpl, connectImpl: f.connectImpl });
+  const props = [];
+  p.on('props', (x) => props.push(x));
+  await p.load({ key: 'me:a', file: 'C:/v.mkv', at: 0, playing: true });
+  f.event({ event: 'property-change', name: 'track-list', data: [
+    { id: 1, type: 'video' }, { id: 1, type: 'audio', lang: 'eng' }, { id: 2, type: 'audio', lang: 'jpn', title: 'Japanese' },
+    { id: 1, type: 'sub', lang: 'eng' }, { id: 2, type: 'sub', title: 'Signs' },
+  ] });
+  const last = props[props.length - 1];
+  assert.deepEqual(last.audios.map((t) => t.label), ['eng', 'Japanese · jpn']);
+  assert.deepEqual(last.subs.map((t) => t.id), [1, 2]);
+  await p.control('volume', 500);
+  await p.control('mute', true);
+  await p.control('sub', 2);
+  await p.control('sub', null);
+  await p.control('audio', 2);
+  await p.control('seek', -5);
+  const sets = f.sent.slice(-6);
+  assert.deepEqual(sets, [
+    ['set_property', 'volume', 130], ['set_property', 'mute', true], ['set_property', 'sid', 2],
+    ['set_property', 'sid', 'no'], ['set_property', 'aid', 2], ['seek', 0, 'absolute'],
+  ]);
+  await assert.rejects(p.control('loadfile', 'x'), /Unknown player control/);
+});
+
 test('findMpv looks in the installed app first, then vendor/', () => {
   const res = tmp();
   const root = tmp();

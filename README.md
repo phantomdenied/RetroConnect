@@ -76,8 +76,9 @@ mismatched files. Then RetroArch launches and connects for both of you.
   more) and your buddy can watch them straight from your PC, no download first,
   with seeking. Only videos in that folder are reachable. They play in
   [mpv](https://mpv.io), bundled with the app and shown inside the window, so
-  any picture or sound format works (Dolby/AC-3, DTS, HEVC, subtitles); press
-  **Full screen**, F or double-click for full screen, Esc to leave it.
+  any picture or sound format works (Dolby/AC-3, DTS, HEVC). A control bar
+  under it has play/pause, seeking, volume/mute, subtitle and sound-track
+  menus and full screen (also Space, arrow keys, M, F, Esc).
   **Watch with ...** invites your buddy to watch together: once they join,
   play, pause and skipping happen for both of you, whoever presses them, and
   the joiner is kept within about a second of the person who started it.

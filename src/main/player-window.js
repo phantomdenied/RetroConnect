@@ -5,7 +5,7 @@
 // follow it as the window moves, resizes, scrolls or changes page.
 
 const path = require('path');
-const { BaseWindow, ipcMain, screen } = require('electron');
+const { BaseWindow, ipcMain } = require('electron');
 const { MpvPlayer, findMpv } = require('./mpv');
 
 class PlayerWindow {
@@ -39,6 +39,8 @@ class PlayerWindow {
     const follow = () => this.place();
     for (const ev of ['move', 'moved', 'resize', 'resized', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) main.on(ev, follow);
     main.on('minimize', () => this.place());
+    // Full screen is the app window going full screen with only the video and its controls showing.
+    main.on('leave-full-screen', () => { if (this.full) { this.full = false; this.send('playerFullscreen', { full: false }); } });
     main.webContents.on('zoom-changed', () => setTimeout(follow, 50));
     main.on('closed', () => this.dispose());
   }
@@ -52,6 +54,7 @@ class PlayerWindow {
     const p = new MpvPlayer({ exe: this.exe, wid, tmpDir: this.tmpDir });
     p.on('action', (x) => this.send('playerAction', x));
     p.on('tick', (x) => this.send('playerTick', x));
+    p.on('props', (x) => this.send('playerProps', x));
     p.on('failed', (x) => this.send('playerFailed', x));
     p.on('fullscreen', (how) => this.setFull(how === 'exit' ? false : !this.full));
     p.on('error', (err) => this.log(`mpv: ${err.message}`));
@@ -120,12 +123,17 @@ class PlayerWindow {
   }
 
   setFull(on) {
-    if (this.full === on) return;
+    if (this.full === on || (on && !this.current)) return;
     this.full = on;
-    if (this.win && !this.win.isDestroyed()) this.win.setAlwaysOnTop(on, 'screen-saver');
-    this.place();
+    const main = this.getWin();
+    if (main && !main.isDestroyed()) main.setFullScreen(on);
     this.send('playerFullscreen', { full: on });
-    if (on && this.win && !this.win.isDestroyed()) this.win.focus();
+  }
+
+  async control(x) {
+    if (!this.player || !this.current) return false;
+    await this.player.control(String(x.op || ''), x.value);
+    return true;
   }
 
   /** Line the player window up with the page's video area (or hide it). */
@@ -135,20 +143,14 @@ class PlayerWindow {
     const main = this.getWin();
     const r = this.rect;
     const show = Boolean(this.current && main && !main.isDestroyed() && !main.isMinimized() && main.isVisible() &&
-      (this.full || (r && r.visible && r.w >= 40 && r.h >= 30)));
+      r && r.visible && r.w >= 40 && r.h >= 30);
     if (!show) {
       if (w.isVisible()) w.hide();
       return;
     }
-    let b;
-    if (this.full) {
-      b = screen.getDisplayMatching(main.getBounds()).bounds;
-    } else {
-      const c = main.getContentBounds();
-      const z = main.webContents.getZoomFactor() || 1;
-      b = { x: Math.round(c.x + r.x * z), y: Math.round(c.y + r.y * z), width: Math.round(r.w * z), height: Math.round(r.h * z) };
-    }
-    w.setBounds(b);
+    const c = main.getContentBounds();
+    const z = main.webContents.getZoomFactor() || 1;
+    w.setBounds({ x: Math.round(c.x + r.x * z), y: Math.round(c.y + r.y * z), width: Math.round(r.w * z), height: Math.round(r.h * z) });
     if (!w.isVisible()) w.showInactive();
   }
 
@@ -158,6 +160,7 @@ class PlayerWindow {
     handle('player:apply', (x) => this.apply(x || {}));
     handle('player:state', () => this.state());
     handle('player:close', () => this.close());
+    handle('player:control', (x) => this.control(x || {}));
     handle('player:fullscreen', (on) => { this.setFull(on === undefined ? !this.full : Boolean(on)); return this.full; });
     ipcMain.on('player:rect', (_e, r) => this.setRect(r));
   }

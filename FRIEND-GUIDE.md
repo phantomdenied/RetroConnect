@@ -124,8 +124,13 @@ the folder they're in.
 Click a video's name (not the buttons) and a panel opens on the right with
 what it is: the poster, the year and a short description.
 
-**Full screen:** click **Full screen** above the video, or double-click the
-video. Press **Esc** to go back.
+Under the video are the controls: play/pause, the bar to skip around, volume,
+**subtitles** (if the video has them) and the sound track (if there's more
+than one). Keys work too: **Space** pauses, **← →** skip 10 seconds,
+**↑ ↓** change the volume, **M** mutes.
+
+**Full screen:** click **⛶** at the end of the controls, press **F**, or
+double-click the video. Press **Esc** to go back.
 
 ## Cheats
 

@@ -314,6 +314,17 @@ div.drawer-cover { height: 120px; display: flex; align-items: center; justify-co
 .video-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; }
 .video-facts dt { color: var(--muted, #9aa); }
 .video-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.video-controls { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.vc-btn { min-width: 38px; height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; font-size: 16px; cursor: pointer; }
+.vc-btn:hover { border-color: var(--accent); }
+.vc-time { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 42px; text-align: center; }
+.vc-seek { flex: 1 1 200px; min-width: 120px; accent-color: var(--accent); }
+.vc-vol { width: 90px; accent-color: var(--accent); }
+select.vc-select { width: auto; max-width: 170px; height: 32px; padding: 0 6px; font-size: 12.5px; line-height: normal; }
+body.video-full .app > :not(.main), body.video-full #video-bar { display: none !important; }
+body.video-full #video-stage { position: fixed; inset: 0; z-index: 10000; margin: 0; padding: 0 0 8px; border: 0; border-radius: 0; box-shadow: none; display: flex; flex-direction: column; background: #000; }
+body.video-full .video-surface { flex: 1; max-height: none; aspect-ratio: auto; border-radius: 0; }
+body.video-full .video-controls { padding: 0 14px; }
 .video-surface { width: 100%; aspect-ratio: 16 / 9; max-height: 58vh; background: #000; border-radius: 4px; }
 .video-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
 .video-bar > div:first-child { flex: 1 1 240px !important; }

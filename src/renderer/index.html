@@ -73,6 +73,17 @@
           <div id="video-bar" class="video-bar"></div>
           <video id="video-el" controls preload="metadata"></video>
           <div id="video-surface" class="video-surface" hidden></div>
+          <div id="video-controls" class="video-controls" hidden>
+            <button id="vc-play" class="vc-btn" type="button" title="Play / pause (Space)">▶</button>
+            <span id="vc-time" class="vc-time">0:00</span>
+            <input id="vc-seek" class="vc-seek" type="range" min="0" max="0" step="0.1" value="0" title="Skip to (← → jump 10 s)">
+            <span id="vc-dur" class="vc-time">0:00</span>
+            <button id="vc-mute" class="vc-btn" type="button" title="Mute (M)">🔊</button>
+            <input id="vc-vol" class="vc-vol" type="range" min="0" max="130" step="1" value="100" title="Volume (↑ ↓)">
+            <select id="vc-sub" class="vc-select" title="Subtitles"></select>
+            <select id="vc-audio" class="vc-select" title="Sound track"></select>
+            <button id="vc-full" class="vc-btn" type="button" title="Full screen (F, or double-click the video; Esc leaves it)">⛶</button>
+          </div>
         </div>
         <div id="video-lists"></div>
       </section>

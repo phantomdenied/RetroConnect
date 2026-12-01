@@ -1768,6 +1768,111 @@ const videoEl = () => $('#video-el');
 // otherwise the built-in <video> element.
 let useMpv = false;
 const mpvNow = { playing: false, position: 0 };
+const mpvProps = { duration: 0, volume: 100, mute: false, subs: [], audios: [], sid: null, aid: null };
+let videoFull = false;
+let seekDragging = false;
+
+function fmtClock(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return hh ? `${hh}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Replace a <select>'s options only when they changed (so an open menu isn't disturbed). */
+function fillSelect(el, opts, value) {
+  const sig = JSON.stringify(opts);
+  if (el.dataset.sig !== sig) {
+    el.dataset.sig = sig;
+    el.replaceChildren(...opts.map((o) => h('option', { value: o.id }, o.label)));
+  }
+  if (document.activeElement !== el) el.value = value;
+}
+
+/** The control bar under the player: play/pause, position, volume, subtitles, sound track, full screen. */
+function updateControls() {
+  const box = $('#video-controls');
+  if (!box) return;
+  box.hidden = !useMpv || !vid.current;
+  if (box.hidden) return;
+  $('#vc-play').textContent = mpvNow.playing ? '⏸' : '▶';
+  const seek = $('#vc-seek');
+  seek.max = String(mpvProps.duration || 0);
+  if (!seekDragging) seek.value = String(mpvNow.position || 0);
+  $('#vc-time').textContent = fmtClock(seekDragging ? Number(seek.value) : mpvNow.position);
+  $('#vc-dur').textContent = fmtClock(mpvProps.duration);
+  $('#vc-mute').textContent = mpvProps.mute || mpvProps.volume === 0 ? '🔇' : '🔊';
+  const vol = $('#vc-vol');
+  if (document.activeElement !== vol) vol.value = String(Math.round(mpvProps.volume));
+  const sub = $('#vc-sub');
+  fillSelect(sub, mpvProps.subs.length
+    ? [{ id: '', label: 'Subtitles off' }, ...mpvProps.subs.map((t) => ({ id: String(t.id), label: `CC: ${t.label}` }))]
+    : [{ id: '', label: 'No subtitles' }], mpvProps.sid ? String(mpvProps.sid) : '');
+  sub.disabled = !mpvProps.subs.length;
+  const audio = $('#vc-audio');
+  fillSelect(audio, mpvProps.audios.map((t) => ({ id: String(t.id), label: `Audio: ${t.label}` })), mpvProps.aid ? String(mpvProps.aid) : '');
+  audio.hidden = mpvProps.audios.length < 2;
+  $('#vc-full').textContent = videoFull ? '🗗 Exit full screen' : '⛶';
+}
+
+function togglePlay() {
+  if (!useMpv || !vid.current) return;
+  mpvNow.playing = !mpvNow.playing;
+  rc.playerControl('pause', !mpvNow.playing).catch(() => {});
+  updateControls();
+}
+
+function seekTo(sec) {
+  if (!useMpv || !vid.current) return;
+  const to = Math.max(0, Math.min(mpvProps.duration || Infinity, sec));
+  mpvNow.position = to;
+  rc.playerControl('seek', to).catch(() => {});
+  updateControls();
+}
+
+function setVolume(v) {
+  const vol = Math.max(0, Math.min(130, Math.round(v)));
+  mpvProps.volume = vol;
+  rc.playerControl('volume', vol).catch(() => {});
+  if (mpvProps.mute && vol > 0) { mpvProps.mute = false; rc.playerControl('mute', false).catch(() => {}); }
+  updateControls();
+}
+
+function setupVideoControls() {
+  $('#vc-play').addEventListener('click', togglePlay);
+  const seek = $('#vc-seek');
+  seek.addEventListener('input', () => { seekDragging = true; $('#vc-time').textContent = fmtClock(Number(seek.value)); });
+  seek.addEventListener('change', () => { seekDragging = false; seekTo(Number(seek.value)); });
+  $('#vc-vol').addEventListener('input', (e) => setVolume(Number(e.target.value)));
+  $('#vc-mute').addEventListener('click', () => {
+    mpvProps.mute = !mpvProps.mute;
+    rc.playerControl('mute', mpvProps.mute).catch(() => {});
+    updateControls();
+  });
+  $('#vc-sub').addEventListener('change', (e) => rc.playerControl('sub', e.target.value ? Number(e.target.value) : null).catch(() => {}));
+  $('#vc-audio').addEventListener('change', (e) => rc.playerControl('audio', Number(e.target.value)).catch(() => {}));
+  $('#vc-full').addEventListener('click', () => rc.playerFullscreen().catch(() => {}));
+  // If a click reaches the page instead of the player: click = play/pause, double-click = full screen.
+  $('#video-surface').addEventListener('click', togglePlay);
+  $('#video-surface').addEventListener('dblclick', () => rc.playerFullscreen().catch(() => {}));
+  document.addEventListener('keydown', (e) => {
+    if (!useMpv || !vid.current || view !== 'videos' || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'range'))) return;
+    const k = e.key;
+    if (k === ' ' || k === 'k') togglePlay();
+    else if (k === 'ArrowLeft' || k === 'j') seekTo(mpvNow.position - 10);
+    else if (k === 'ArrowRight' || k === 'l') seekTo(mpvNow.position + 10);
+    else if (k === 'ArrowUp') setVolume(mpvProps.volume + 5);
+    else if (k === 'ArrowDown') setVolume(mpvProps.volume - 5);
+    else if (k === 'm') $('#vc-mute').click();
+    else if (k === 'f') rc.playerFullscreen().catch(() => {});
+    else if (k === 'Escape' && videoFull) rc.playerFullscreen(false).catch(() => {});
+    else return;
+    e.preventDefault();
+  });
+}
 const videoTitle = (name) => String(name || '').split('/').pop().replace(/\.[^.]+$/, '');
 
 function remote(playing, position, fn) {
@@ -1849,6 +1954,7 @@ function openVideo(where, id, name, { autoplay = true, at = null } = {}) {
   if (useMpv) {
     mpvNow.playing = autoplay;
     if (at !== null) mpvNow.position = at;
+    if (!same) Object.assign(mpvProps, { duration: 0, subs: [], audios: [], sid: null, aid: null });
     const p = same ? rc.playerApply({ playing: autoplay, position: at }) : rc.playerOpen({ where, id, at: at || 0, playing: autoplay });
     p.catch((err) => toast(`Can't play ${videoTitle(name)}: ${err.message}`, 'error'));
   } else {
@@ -1859,6 +1965,7 @@ function openVideo(where, id, name, { autoplay = true, at = null } = {}) {
     });
   }
   renderVideoBar();
+  updateControls();
   if (view === 'videos') renderVideos();
   $('#video-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
   if (!useMpv) checkVideo(where, id);
@@ -1878,7 +1985,7 @@ function placePlayer() {
     const top = Math.max(b.top, m.top);
     const bottom = Math.min(b.bottom, m.bottom);
     // Only while (nearly) all of it is in view: the player can't be half covered.
-    r = { x: b.left, y: b.top, w: b.width, h: b.height, visible: b.height > 0 && bottom - top >= b.height * 0.9 };
+    r = { x: b.left, y: b.top, w: b.width, h: b.height, visible: b.height > 0 && (videoFull || bottom - top >= b.height * 0.9) };
   }
   const key = JSON.stringify(r);
   if (key === lastRect) return;
@@ -1941,6 +2048,7 @@ function closeVideo() {
   if (useMpv) rc.playerClose().catch(() => {});
   vid.current = null;
   $('#video-stage').hidden = true;
+  updateControls();
   placePlayer();
   if (S.watch && S.watch.active) act(() => rc.watchLeave());
   if (view === 'videos') renderVideos();
@@ -1997,7 +2105,6 @@ function renderVideoBar() {
       problem),
     !w.active && online ? h('button', { class: 'btn small primary', onclick: () => startTogether(c.where, c.id, c.name) }, `Watch with ${name}`) : null,
     w.active ? h('button', { class: 'btn small', onclick: () => act(() => rc.watchLeave()) }, 'Stop watching together') : null,
-    useMpv ? h('button', { class: 'btn small', title: 'Full screen (or press F or double-click the video; Esc leaves it)', onclick: () => act(() => rc.playerFullscreen(true)) }, '⛶ Full screen') : null,
     h('button', { class: 'btn small', title: 'Close the video', onclick: closeVideo }, '✕'));
 }
 
@@ -2103,22 +2210,35 @@ function setupVideoPlayer() {
     if (!vid.current || !el.getAttribute('src')) return;
     toast(`Can't play ${videoTitle(vid.current.name)}. The format may not be supported (MP4 and WebM work best), or the other PC went offline.`, 'error');
   });
+  setupVideoControls();
+  rc.onPlayerProps((x) => { Object.assign(mpvProps, x); updateControls(); });
   rc.onPlayerAction((x) => {
     mpvNow.playing = x.playing;
     mpvNow.position = x.position;
+    updateControls();
     if (S.watch && S.watch.active) rc.watchUpdate({ playing: x.playing, position: x.position, action: true }).catch(() => {});
   });
+  let lastWatchTick = 0;
   rc.onPlayerTick((x) => {
     mpvNow.playing = x.playing;
     mpvNow.position = x.position;
-    if (S.watch && S.watch.active) rc.watchUpdate({ playing: x.playing, position: x.position }).catch(() => {});
+    updateControls();
+    if (!S.watch || !S.watch.active || Date.now() - lastWatchTick < 1000) return;
+    lastWatchTick = Date.now();
+    rc.watchUpdate({ playing: x.playing, position: x.position }).catch(() => {});
   });
   rc.onPlayerFailed((x) => {
     if (!vid.current) return;
     toast(`Can't play ${videoTitle(vid.current.name)} (${x.message}). The file may be damaged, or the other PC went offline.`, 'error');
     if (x.closed) closeVideo();
   });
-  rc.onPlayerFullscreen(() => { lastRect = ''; placePlayer(); });
+  rc.onPlayerFullscreen((x) => {
+    videoFull = Boolean(x && x.full);
+    document.body.classList.toggle('video-full', videoFull);
+    updateControls();
+    lastRect = '';
+    requestAnimationFrame(() => requestAnimationFrame(placePlayer));
+  });
   rc.onWatchApply((x) => {
     if (!vid.current || vid.current.id !== x.video.id) {
       view = 'videos';
@@ -2129,6 +2249,7 @@ function setupVideoPlayer() {
     if (useMpv) {
       mpvNow.playing = x.playing;
       mpvNow.position = x.position;
+      updateControls();
       rc.playerApply({ playing: x.playing, position: x.position }).catch(() => {});
       return;
     }

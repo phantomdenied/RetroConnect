@@ -26,6 +26,7 @@ function findMpv({ resourcesPath = process.resourcesPath, appRoot = path.join(__
 // Keys inside the player: f / double-click = full screen, Esc leaves it.
 const INPUT_CONF = [
   'f script-message rc-fullscreen',
+  'MBTN_LEFT cycle pause',
   'MBTN_LEFT_DBL script-message rc-fullscreen',
   'ESC script-message rc-exit-fullscreen',
   'q ignore', 'Q ignore', // quitting is the app's job (the ✕ button)
@@ -115,6 +116,29 @@ class MpvPlayer extends EventEmitter {
     await this.command('observe_property', 1, 'pause');
     await this.command('observe_property', 2, 'time-pos');
     await this.command('observe_property', 3, 'duration');
+    if (!this.headless) {
+      for (const [i, name] of ['volume', 'mute', 'track-list', 'sid', 'aid'].entries()) await this.command('observe_property', 4 + i, name);
+    }
+  }
+
+  /** What the app's control bar shows: volume, mute, subtitle and sound tracks. */
+  propsView() {
+    const p = this.props || {};
+    const tracks = Array.isArray(p['track-list']) ? p['track-list'] : [];
+    const pick = (type) => tracks.filter((t) => t && t.type === type && Number.isInteger(t.id)).slice(0, 60).map((t) => ({
+      id: t.id,
+      label: [t.title, t.lang].filter((x) => typeof x === 'string' && x).map((x) => x.slice(0, 60)).join(' · ') || `Track ${t.id}`,
+      external: Boolean(t.external),
+    }));
+    return {
+      duration: this.duration,
+      volume: typeof p.volume === 'number' ? p.volume : 100,
+      mute: p.mute === true,
+      subs: pick('sub'),
+      audios: pick('audio'),
+      sid: Number.isInteger(p.sid) ? p.sid : null,
+      aid: Number.isInteger(p.aid) ? p.aid : null,
+    };
   }
 
   command(...args) {
@@ -146,12 +170,16 @@ class MpvPlayer extends EventEmitter {
         this.userChange();
       } else if (m.name === 'time-pos' && typeof m.data === 'number') {
         this.position = m.data;
-        if (Date.now() - this.lastTick > 1000) {
+        if (Date.now() - this.lastTick > 450) {
           this.lastTick = Date.now();
           this.emit('tick', { playing: !this.paused, position: this.position });
         }
-      } else if (m.name === 'duration' && typeof m.data === 'number') {
-        this.duration = m.data;
+      } else if (m.name === 'duration') {
+        this.duration = typeof m.data === 'number' ? m.data : 0;
+        this.emit('props', this.propsView());
+      } else if (['volume', 'mute', 'track-list', 'sid', 'aid'].includes(m.name)) {
+        this.props = { ...(this.props || {}), [m.name]: m.data };
+        this.emit('props', this.propsView());
       }
     } else if (m.event === 'playback-restart') {
       this.userChange(); // a seek finished (or a file started)
@@ -189,6 +217,28 @@ class MpvPlayer extends EventEmitter {
     this.position = at || 0;
     this.paused = !playing;
     this.loaded = { key };
+  }
+
+  /** The app's control bar: what the user pressed. Play/pause and seeks count as their actions. */
+  async control(op, value) {
+    if (!this.loaded) return;
+    const int = (x) => (Number.isInteger(Number(x)) && Number(x) > 0 ? Number(x) : null);
+    this.expect = null;
+    if (op === 'pause') return this.command('set_property', 'pause', Boolean(value));
+    if (op === 'seek') {
+      const to = Number(value);
+      if (!Number.isFinite(to)) throw new Error('Bad position');
+      return this.command('seek', Math.max(0, to), 'absolute');
+    }
+    if (op === 'volume') {
+      const v = Number(value);
+      if (!Number.isFinite(v)) throw new Error('Bad volume');
+      return this.command('set_property', 'volume', Math.min(130, Math.max(0, v)));
+    }
+    if (op === 'mute') return this.command('set_property', 'mute', Boolean(value));
+    if (op === 'sub') return this.command('set_property', 'sid', int(value) || 'no');
+    if (op === 'audio') return int(value) ? this.command('set_property', 'aid', int(value)) : undefined;
+    throw new Error(`Unknown player control: ${op}`);
   }
 
   /** Follow the buddy: play/pause and jump to their spot. */
