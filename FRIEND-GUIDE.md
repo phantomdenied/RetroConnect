@@ -131,7 +131,9 @@ than one). Keys work too: **Space** pauses, **← →** skip 10 seconds,
 
 **Sound but no picture (black)?** Click **No picture?** above the video. It
 tries another way of drawing the video (some graphics cards need it) and
-remembers it. Click again if it's still black. If none work, send me the file
+remembers it. Click again if it's still black. After four tries it switches to
+the **basic player**, which works on any PC but can't play every sound format
+(**Use the full player** switches back). If nothing works, send me the file
 `mpv.log` from the `%APPDATA%\RetroConnect\logs` folder.
 
 **Full screen:** click **⛶** at the end of the controls, press **F**, or

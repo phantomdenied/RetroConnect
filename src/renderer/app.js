@@ -1767,6 +1767,7 @@ const videoEl = () => $('#video-el');
 // The bundled mpv player (plays everything, with sound) when this copy has it;
 // otherwise the built-in <video> element.
 let useMpv = false;
+let mpvAvailable = false; // bundled; useMpv is off when the basic player was chosen ("No picture?")
 const mpvNow = { playing: false, position: 0 };
 const mpvProps = { duration: 0, volume: 100, mute: false, subs: [], audios: [], sid: null, aid: null };
 let videoFull = false;
@@ -2000,6 +2001,26 @@ function pauseVideo() {
   } else if (!videoEl().paused) videoEl().pause();
 }
 
+/** "No picture?": the next way of drawing the video, then the basic player, then back to the start. */
+async function switchPlayerMode() {
+  const c = vid.current;
+  const wasMpv = useMpv;
+  const at = c && !wasMpv ? videoEl().currentTime : null;
+  const playing = c && !wasMpv ? !videoEl().paused : null;
+  const r = await rc.playerSwitchMode();
+  useMpv = !r.basic;
+  if (c && wasMpv !== useMpv) {
+    // Changing between mpv and the basic player: reopen the video in the other one.
+    const el = videoEl();
+    el.pause();
+    el.removeAttribute('src');
+    el.dataset.src = '';
+    vid.current = null;
+    openVideo(c.where, c.id, c.name, { autoplay: wasMpv ? r.playing !== false : playing !== false, at: wasMpv ? r.at || 0 : at || 0 });
+  }
+  return r;
+}
+
 async function videoPosition() {
   if (!useMpv) return videoEl().currentTime;
   const st = await rc.playerState().catch(() => null);
@@ -2105,10 +2126,15 @@ function renderVideoBar() {
       problem),
     !w.active && online ? h('button', { class: 'btn small primary', onclick: () => startTogether(c.where, c.id, c.name) }, `Watch with ${name}`) : null,
     w.active ? h('button', { class: 'btn small', onclick: () => act(() => rc.watchLeave()) }, 'Stop watching together') : null,
-    useMpv ? h('button', {
-      class: 'link-btn small', title: 'Black picture but sound plays? Try another way of drawing the video (some graphics cards need it).',
-      onclick: () => act(() => rc.playerSwitchMode(), { success: (r) => (r ? `Trying another way of drawing the video (${r.mode} of ${r.of}). It's remembered for next time.` : 'Done') }),
-    }, 'No picture?') : null,
+    mpvAvailable ? h('button', {
+      class: 'link-btn small',
+      title: useMpv ? 'Black picture but sound plays? Try another way of drawing the video (some graphics cards need it). After those comes the basic player.'
+        : 'Go back to the full player (plays every format, with subtitles).',
+      onclick: () => act(switchPlayerMode, {
+        success: (r) => (r.basic ? 'Switched to the basic player. It plays MP4 and WebM; some sound formats stay silent. "Use the full player" goes back.'
+          : `Trying another way of drawing the video (${r.mode} of ${r.of - 1}). It's remembered for next time.`),
+      }),
+    }, useMpv ? 'No picture?' : 'Use the full player') : null,
     h('button', { class: 'btn small', title: 'Close the video', onclick: closeVideo }, '✕'));
 }
 
@@ -2182,7 +2208,7 @@ function renderVideos() {
 
 function setupVideoPlayer() {
   const el = videoEl();
-  rc.playerInfo().then((i) => { useMpv = Boolean(i && i.mpv); }).catch(() => {});
+  rc.playerInfo().then((i) => { mpvAvailable = Boolean(i && i.mpv); useMpv = mpvAvailable && !i.basic; }).catch(() => {});
   const main = $('#video-surface').closest('.main');
   let queued = false;
   const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; placePlayer(); }); } };

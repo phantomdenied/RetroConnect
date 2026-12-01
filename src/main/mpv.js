@@ -143,7 +143,7 @@ class MpvPlayer extends EventEmitter {
         this.log = fs.createWriteStream(this.logFile, { flags: 'w' });
         this.log.on('error', () => { this.log = null; });
         this.log.write(`${new Date().toISOString()} mpv started (drawing mode ${this.mode + 1})\n`);
-        await this.command('request_log_messages', 'info');
+        await this.command('request_log_messages', 'v');
       } catch { this.log = null; }
     }
     await this.command('observe_property', 1, 'pause');
@@ -219,12 +219,15 @@ class MpvPlayer extends EventEmitter {
     } else if (m.event === 'playback-restart') {
       this.userChange(); // a seek finished (or a file started)
     } else if (m.event === 'log-message') {
-      if (this.log) this.log.write(`[${m.prefix}] ${m.level}: ${redact(String(m.text || '')).slice(0, 2000)}${String(m.text || '').endsWith('\n') ? '' : '\n'}`);
+      // Info and up from everything; the details only from the picture output (vo).
+      const keep = ['fatal', 'error', 'warn', 'info'].includes(m.level) || /^vo\b|^vo\//.test(String(m.prefix));
+      if (this.log && keep) this.log.write(`[${m.prefix}] ${m.level}: ${redact(String(m.text || '')).slice(0, 2000)}${String(m.text || '').endsWith('\n') ? '' : '\n'}`);
     } else if (m.event === 'file-loaded') {
       this.emit('loaded');
       // A video whose picture never appears: this PC needs another way of drawing it.
       clearTimeout(this.noVideoTimer);
       if (!this.headless) {
+        setTimeout(() => this.logPicture(), 3000);
         this.noVideoTimer = setTimeout(() => {
           if (this.loaded && this.hasVideo() && !this.voConfigured) this.emit('novideo', { mode: this.mode });
         }, 6000);
@@ -261,6 +264,18 @@ class MpvPlayer extends EventEmitter {
     this.position = at || 0;
     this.paused = !playing;
     this.loaded = { key };
+  }
+
+  /** Into the log: is the picture output working, and how big is it? */
+  async logPicture() {
+    if (!this.log || !this.sock) return;
+    const get = (n) => this.command('get_property', n).catch(() => null);
+    const info = {
+      vo: await get('current-vo'), configured: await get('vo-configured'), hwdec: await get('hwdec-current'),
+      osd: [await get('osd-width'), await get('osd-height')].join('x'), video: [await get('width'), await get('height')].join('x'),
+      dropped: await get('frame-drop-count'), displays: await get('display-names'),
+    };
+    if (this.log) this.log.write(`[rc] picture: ${JSON.stringify(info)}\n`);
   }
 
   /** Does the open file have a picture (not just cover art)? */

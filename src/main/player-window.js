@@ -6,8 +6,13 @@
 
 const fs = require('fs');
 const path = require('path');
-const { BaseWindow, ipcMain } = require('electron');
+const { app, BaseWindow, ipcMain } = require('electron');
 const { MpvPlayer, findMpv, VIDEO_MODES } = require('./mpv');
+
+// After mpv's ways of drawing comes the app's basic built-in player (no mpv):
+// it plays MP4/WebM (some sound formats stay silent) but always shows inside the app.
+const BASIC = VIDEO_MODES.length;
+const MODES = VIDEO_MODES.length + 1;
 
 class PlayerWindow {
   /** getWin: () => the main BrowserWindow; send(channel, payload) to the page. */
@@ -29,7 +34,7 @@ class PlayerWindow {
     this.mode = 0; // which way of drawing the picture works on this PC (see VIDEO_MODES)
     try {
       const m = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')).videoMode;
-      if (Number.isInteger(m) && VIDEO_MODES[m]) this.mode = m;
+      if (Number.isInteger(m) && m >= 0 && m < MODES) this.mode = m;
     } catch { /* first time */ }
   }
 
@@ -47,20 +52,29 @@ class PlayerWindow {
     const p = this.player;
     const at = p ? p.position : this.lastPos.position;
     const playing = p ? !p.paused : this.lastPos.playing;
-    this.mode = (this.mode + 1) % VIDEO_MODES.length;
+    this.mode = (this.mode + 1) % MODES;
     this.saveMode();
-    this.log(`video: switching to drawing mode ${this.mode + 1}${auto ? ' (no picture appeared)' : ''}`);
+    this.log(`video: switching to ${this.mode === BASIC ? 'the basic player' : `drawing mode ${this.mode + 1}`}${auto ? ' (no picture appeared)' : ''}`);
     if (p) {
       p.removeAllListeners();
       p.on('error', () => {});
       p.quit();
       this.player = null;
     }
-    if (cur) await this.open({ ...cur, at, playing });
-    return { mode: this.mode + 1, of: VIDEO_MODES.length };
+    // The page reopens the video itself when changing to or from the basic player.
+    if (this.mode === BASIC || this.mode === 0) {
+      this.current = null;
+      this.setFull(false);
+      this.place();
+    } else if (cur) {
+      await this.open({ ...cur, at, playing });
+    }
+    return { mode: this.mode + 1, of: MODES, basic: this.mode === BASIC, at, playing };
   }
 
   available() { return Boolean(this.exe); }
+
+  basic() { return this.mode === BASIC; }
 
   ensureWindow() {
     const main = this.getWin();
@@ -83,6 +97,7 @@ class PlayerWindow {
 
   async ensurePlayer() {
     if (!this.exe) throw new Error("The video player isn't installed with this copy of RetroConnect");
+    if (this.basic()) throw new Error('The basic player is chosen');
     this.ensureWindow();
     if (this.player && this.player.child) return this.player;
     const hwnd = this.win.getNativeWindowHandle();
@@ -144,6 +159,10 @@ class PlayerWindow {
     }
     this.current = { where, id };
     this.lastPos = { position: at || 0, playing };
+    try {
+      const gpu = app.getGPUFeatureStatus ? app.getGPUFeatureStatus() : {};
+      this.log(`video: open (${where}) drawing mode ${this.mode + 1}, app drawing ${gpu.gpu_compositing || '?'}, window ${JSON.stringify(this.win && !this.win.isDestroyed() ? this.win.getBounds() : null)}`);
+    } catch { /* logging only */ }
     await p.load({ key: `${where}:${id}`, ...src, at, playing });
     this.place();
     return true;
@@ -207,7 +226,7 @@ class PlayerWindow {
   }
 
   wire(handle) {
-    handle('player:info', () => ({ mpv: this.available() }));
+    handle('player:info', () => ({ mpv: this.available(), basic: this.basic() }));
     handle('player:open', (x) => this.open(x || {}));
     handle('player:apply', (x) => this.apply(x || {}));
     handle('player:state', () => this.state());
