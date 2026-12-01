@@ -1754,7 +1754,7 @@ function renderDrawer() {
 // The <video> element lives in index.html and is never re-rendered (that would
 // stop playback); only the bar above it and the lists below are.
 
-const vid = { mine: null, buddy: null, buddyError: null, loadedAt: 0, loading: false, current: null };
+const vid = { mine: null, buddy: null, buddyError: null, loadedAt: 0, loading: false, current: null, open: { me: new Set(), buddy: new Set() } };
 const DRIFT_S = 1.2; // follower jumps back in step past this
 // While we apply the buddy's play/pause/seek, the player's own events must not be sent back as ours.
 let remoteExpect = null; // { until, playing, position }
@@ -1785,7 +1785,54 @@ async function loadVideos(force = false) {
   if (view === 'videos') renderVideos();
 }
 
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+/** "Lessons/Part 2.mp4" style names -> { folders: Map(name -> node), files: [...] } */
+function videoTree(list) {
+  const root = { folders: new Map(), files: [] };
+  for (const v of list) {
+    let node = root;
+    for (const part of v.name.split('/').slice(0, -1)) {
+      if (!node.folders.has(part)) node.folders.set(part, { folders: new Map(), files: [] });
+      node = node.folders.get(part);
+    }
+    node.files.push(v);
+  }
+  return root;
+}
+
+const videosIn = (node) => node.files.length + [...node.folders.values()].reduce((n, sub) => n + videosIn(sub), 0);
+
+/** Folders first (click to open/close), then this folder's videos, like Explorer. */
+function videoTreeRows(where, node, row, prefix = '', depth = 0) {
+  const open = vid.open[where];
+  const out = [];
+  for (const [name, sub] of [...node.folders.entries()].sort(([a], [b]) => byName(a, b))) {
+    const key = prefix ? `${prefix}/${name}` : name;
+    const isOpen = open.has(key);
+    const n = videosIn(sub);
+    out.push(h('button', {
+      class: `video-folder${isOpen ? ' open' : ''}`, style: `margin-left:${depth * 22}px`, type: 'button',
+      title: isOpen ? 'Close folder' : 'Open folder',
+      onclick: () => { if (isOpen) open.delete(key); else open.add(key); renderVideos(); },
+    },
+    h('span', { class: 'chev' }, isOpen ? '▾' : '▸'),
+    h('span', { class: 'folder-name' }, '📁 ', name),
+    h('span', { class: 'muted small' }, `${n} video${n === 1 ? '' : 's'}`)));
+    if (isOpen) out.push(...videoTreeRows(where, sub, row, key, depth + 1));
+  }
+  for (const v of [...node.files].sort((a, b) => byName(a.name, b.name))) out.push(row(where, v, depth));
+  return out;
+}
+
+/** Open the folders a video is in, so it's visible in the list. */
+function revealVideo(where, name) {
+  const parts = String(name).split('/').slice(0, -1);
+  for (let i = 1; i <= parts.length; i++) vid.open[where].add(parts.slice(0, i).join('/'));
+}
+
 function openVideo(where, id, name, { autoplay = true, at = null } = {}) {
+  revealVideo(where, name);
   const el = videoEl();
   const src = `rcvideo://${where}/${id}`;
   vid.current = { where, id, name };
@@ -1859,11 +1906,11 @@ function renderVideos() {
   const w = S.watch || {};
   const busy = Boolean(S.busy);
 
-  const row = (where, v) => h('div', { class: `game${vid.current && vid.current.id === v.id ? ' selected' : ''}` },
+  const row = (where, v, depth = 0) => h('div', { class: `game${vid.current && vid.current.id === v.id ? ' selected' : ''}`, style: depth ? `margin-left:${depth * 22}px` : null },
     h('span', { class: 'sys' }, '▶'),
     h('div', { style: 'min-width:0' },
       h('div', { class: 'title', title: v.name }, videoTitle(v.name)),
-      h('div', { class: 'meta' }, `${v.name.includes('/') ? `${v.name.split('/').slice(0, -1).join('/')} · ` : ''}${fmtBytes(v.size)}`)),
+      h('div', { class: 'meta' }, fmtBytes(v.size))),
     h('div', { class: 'actions' },
       h('button', { class: 'btn small', onclick: () => openVideo(where, v.id, v.name) }, 'Watch'),
       online ? h('button', { class: 'btn small primary', disabled: Boolean(w.active), onclick: () => startTogether(where, v.id, v.name) }, `Watch with ${name}`) : null));
@@ -1880,7 +1927,7 @@ function renderVideos() {
   else if (!vid.buddy) theirsBody = h('p', { class: 'muted' }, 'Loading…');
   else if (vid.buddy.old) theirsBody = h('p', { class: 'muted' }, `${name} needs to update RetroConnect to share videos.`);
   else if (!vid.buddy.videos.length) theirsBody = h('p', { class: 'muted' }, `${name} hasn't shared any videos. They pick a folder on their Videos page.`);
-  else theirsBody = h('div', { class: 'games' }, vid.buddy.videos.map((v) => row('buddy', v)));
+  else theirsBody = h('div', { class: 'games video-tree' }, videoTreeRows('buddy', videoTree(vid.buddy.videos), row));
   const theirs = h('div', { class: 'card' },
     h('div', { class: 'row', style: 'justify-content:space-between' },
       h('h2', { style: 'margin:0' }, `${name}'s videos`),
@@ -1909,7 +1956,7 @@ function renderVideos() {
         class: 'btn', onclick: () => act(async () => { await rc.saveSettings({ videosDir: '' }); await loadVideos(true); }, { success: 'Stopped sharing videos' }),
       }, 'Stop sharing') : null),
     m.dir && !m.videos.length ? h('p', { class: 'muted' }, 'No videos in that folder yet. MP4 and WebM files work; add some and hit Refresh.') : null,
-    m.videos.length ? h('div', { class: 'games' }, m.videos.map((v) => row('me', v))) : null,
+    m.videos.length ? h('div', { class: 'games video-tree' }, videoTreeRows('me', videoTree(m.videos), row)) : null,
     m.unplayable ? h('p', { class: 'muted small' }, `${m.unplayable} video${m.unplayable === 1 ? ' is' : 's are'} in a format the player can't show (AVI, WMV, FLV, MPG...). Convert to MP4 to share ${m.unplayable === 1 ? 'it' : 'them'}.`) : null);
 
   mount($('#video-lists'), invite, theirs, mine);
