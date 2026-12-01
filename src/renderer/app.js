@@ -164,7 +164,7 @@ function render() {
   $('#nav-files').textContent = newFiles ? `Files (${newFiles})` : 'Files';
   $('#nav-videos').textContent = S.watch && (S.watch.invite || S.watch.together) ? 'Videos 👥' : 'Videos';
   // A video you watch alone pauses when you leave the page; watching together keeps going.
-  if (view !== 'videos' && vid.current && !(S.watch && S.watch.active) && !videoEl().paused) videoEl().pause();
+  if (view !== 'videos' && vid.current && !(S.watch && S.watch.active)) pauseVideo();
   for (const v of ['games', 'friend', 'files', 'videos', 'patcher', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'games') renderGames();
@@ -177,6 +177,7 @@ function render() {
   if (view === 'retroarch') renderRetroArch();
   if (view === 'friend') renderFriend();
   if (view !== 'games' && drawer) drawer = null;
+  if (view !== 'videos' && vdrawer) vdrawer = null;
   renderDrawer();
   renderWizard();
 }
@@ -1696,6 +1697,7 @@ function renderCheatList() {
 
 function renderDrawer() {
   const el = $('#drawer');
+  if (view === 'videos') { renderVideoDrawer(el); return; }
   const r = drawerRow();
   if (!drawer || !r) {
     el.hidden = true;
@@ -1762,6 +1764,10 @@ let lastPosSent = 0;
 let lastDriftFix = 0;
 
 const videoEl = () => $('#video-el');
+// The bundled mpv player (plays everything, with sound) when this copy has it;
+// otherwise the built-in <video> element.
+let useMpv = false;
+const mpvNow = { playing: false, position: 0 };
 const videoTitle = (name) => String(name || '').split('/').pop().replace(/\.[^.]+$/, '');
 
 function remote(playing, position, fn) {
@@ -1835,17 +1841,62 @@ function openVideo(where, id, name, { autoplay = true, at = null } = {}) {
   revealVideo(where, name);
   const el = videoEl();
   const src = `rcvideo://${where}/${id}`;
+  const same = vid.current && vid.current.where === where && vid.current.id === id;
   vid.current = { where, id, name };
   $('#video-stage').hidden = false;
-  if (el.dataset.src !== src) { el.dataset.src = src; el.src = src; }
-  remote(autoplay, at, () => {
-    if (at !== null) el.currentTime = at;
-    if (autoplay) el.play().catch(() => {}); else el.pause();
-  });
+  el.hidden = useMpv;
+  $('#video-surface').hidden = !useMpv;
+  if (useMpv) {
+    mpvNow.playing = autoplay;
+    if (at !== null) mpvNow.position = at;
+    const p = same ? rc.playerApply({ playing: autoplay, position: at }) : rc.playerOpen({ where, id, at: at || 0, playing: autoplay });
+    p.catch((err) => toast(`Can't play ${videoTitle(name)}: ${err.message}`, 'error'));
+  } else {
+    if (el.dataset.src !== src) { el.dataset.src = src; el.src = src; }
+    remote(autoplay, at, () => {
+      if (at !== null) el.currentTime = at;
+      if (autoplay) el.play().catch(() => {}); else el.pause();
+    });
+  }
   renderVideoBar();
   if (view === 'videos') renderVideos();
   $('#video-stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  checkVideo(where, id);
+  if (!useMpv) checkVideo(where, id);
+  placePlayer();
+}
+
+/** Where the video area is on screen, so the mpv window can sit exactly over it. */
+let lastRect = '';
+function placePlayer() {
+  if (!useMpv) return;
+  const surface = $('#video-surface');
+  const main = surface && surface.closest('.main');
+  let r = { x: 0, y: 0, w: 0, h: 0, visible: false };
+  if (surface && main && view === 'videos' && vid.current && !surface.hidden && !$('#video-stage').hidden && !$('#view-videos').hidden) {
+    const b = surface.getBoundingClientRect();
+    const m = main.getBoundingClientRect();
+    const top = Math.max(b.top, m.top);
+    const bottom = Math.min(b.bottom, m.bottom);
+    // Only while (nearly) all of it is in view: the player can't be half covered.
+    r = { x: b.left, y: b.top, w: b.width, h: b.height, visible: b.height > 0 && bottom - top >= b.height * 0.9 };
+  }
+  const key = JSON.stringify(r);
+  if (key === lastRect) return;
+  lastRect = key;
+  rc.playerRect(r);
+}
+
+function pauseVideo() {
+  if (!vid.current) return;
+  if (useMpv) {
+    if (mpvNow.playing) { mpvNow.playing = false; rc.playerApply({ playing: false }).catch(() => {}); }
+  } else if (!videoEl().paused) videoEl().pause();
+}
+
+async function videoPosition() {
+  if (!useMpv) return videoEl().currentTime;
+  const st = await rc.playerState().catch(() => null);
+  return st && st.open ? st.position : mpvNow.position;
 }
 
 /** Ask (our app or the buddy's) whether this video plays with sound as is. */
@@ -1887,20 +1938,22 @@ function closeVideo() {
   el.removeAttribute('src');
   el.dataset.src = '';
   el.load();
+  if (useMpv) rc.playerClose().catch(() => {});
   vid.current = null;
   $('#video-stage').hidden = true;
+  placePlayer();
   if (S.watch && S.watch.active) act(() => rc.watchLeave());
   if (view === 'videos') renderVideos();
 }
 
 function startTogether(where, id, name) {
-  const el = videoEl();
   const same = vid.current && vid.current.id === id;
   act(async () => {
+    const at = same ? await videoPosition() : 0;
     await rc.watchStart(where, id, name);
-    openVideo(where, id, name, { autoplay: false, at: same ? el.currentTime : 0 });
+    openVideo(where, id, name, { autoplay: false, at });
     // Start from where we are, paused: press play once they've joined.
-    await rc.watchUpdate({ playing: false, position: same ? el.currentTime : 0, action: true });
+    await rc.watchUpdate({ playing: false, position: at, action: true });
   }, { success: `Invited ${buddyName()}. Press play once they've joined.` });
 }
 
@@ -1926,7 +1979,9 @@ function renderVideoBar() {
   else status = c.where === 'buddy' ? `Streaming from ${name}'s PC` : 'From your videos folder';
   const info = vid.info[`${c.where}:${c.id}`] || {};
   let problem = null;
-  if (info.fix && c.where === 'me') {
+  if (useMpv) {
+    // mpv plays any sound and picture format: nothing to fix.
+  } else if (info.fix && c.where === 'me') {
     problem = h('div', { class: 'warn-text small' }, `🔇 ${info.why} `,
       h('button', { class: 'btn small warn', disabled: Boolean(S.busy), onclick: () => fixVideo(c, info) }, info.fix === 'all' ? 'Convert it' : 'Fix sound'));
   } else if (info.fix) {
@@ -1942,6 +1997,7 @@ function renderVideoBar() {
       problem),
     !w.active && online ? h('button', { class: 'btn small primary', onclick: () => startTogether(c.where, c.id, c.name) }, `Watch with ${name}`) : null,
     w.active ? h('button', { class: 'btn small', onclick: () => act(() => rc.watchLeave()) }, 'Stop watching together') : null,
+    useMpv ? h('button', { class: 'btn small', title: 'Full screen (or press F or double-click the video; Esc leaves it)', onclick: () => act(() => rc.playerFullscreen(true)) }, '⛶ Full screen') : null,
     h('button', { class: 'btn small', title: 'Close the video', onclick: closeVideo }, '✕'));
 }
 
@@ -1952,12 +2008,16 @@ function renderVideos() {
   const w = S.watch || {};
   const busy = Boolean(S.busy);
 
-  const row = (where, v, depth = 0) => h('div', { class: `game${vid.current && vid.current.id === v.id ? ' selected' : ''}`, style: depth ? `margin-left:${depth * 22}px` : null },
+  const picked = (v) => (vdrawer && vdrawer.id === v.id) || (vid.current && vid.current.id === v.id);
+  const row = (where, v, depth = 0) => h('div', {
+    class: `game clickable${picked(v) ? ' selected' : ''}`, style: depth ? `margin-left:${depth * 22}px` : null,
+    title: 'Click for info', onclick: () => openVideoDrawer(where, v),
+  },
     h('span', { class: 'sys' }, '▶'),
     h('div', { style: 'min-width:0' },
       h('div', { class: 'title', title: v.name }, videoTitle(v.name)),
       h('div', { class: 'meta' }, fmtBytes(v.size))),
-    h('div', { class: 'actions' },
+    h('div', { class: 'actions', onclick: (e) => e.stopPropagation() },
       h('button', { class: 'btn small', onclick: () => openVideo(where, v.id, v.name) }, 'Watch'),
       online ? h('button', { class: 'btn small primary', disabled: Boolean(w.active), onclick: () => startTogether(where, v.id, v.name) }, `Watch with ${name}`) : null));
 
@@ -2001,9 +2061,9 @@ function renderVideos() {
       m.dir ? h('button', {
         class: 'btn', onclick: () => act(async () => { await rc.saveSettings({ videosDir: '' }); await loadVideos(true); }, { success: 'Stopped sharing videos' }),
       }, 'Stop sharing') : null),
-    m.dir && !m.videos.length ? h('p', { class: 'muted' }, 'No videos in that folder yet. MP4 and WebM files work; add some and hit Refresh.') : null,
+    m.dir && !m.videos.length ? h('p', { class: 'muted' }, 'No videos in that folder yet. Most video files work (MP4, MKV, AVI and more); add some and hit Refresh.') : null,
     m.videos.length ? h('div', { class: 'games video-tree' }, videoTreeRows('me', videoTree(m.videos), row)) : null,
-    m.unplayable ? h('p', { class: 'muted small' }, `${m.unplayable} video${m.unplayable === 1 ? ' is' : 's are'} in a format the player can't show (AVI, WMV, FLV, MPG...). Convert to MP4 to share ${m.unplayable === 1 ? 'it' : 'them'}.`) : null);
+    m.unplayable ? h('p', { class: 'muted small' }, `${m.unplayable} video${m.unplayable === 1 ? ' is' : 's are'} in a format the player can't show (RealMedia). Convert to MP4 to share ${m.unplayable === 1 ? 'it' : 'them'}.`) : null);
 
   mount($('#video-lists'), invite, theirs, mine);
   renderVideoBar();
@@ -2011,6 +2071,15 @@ function renderVideos() {
 
 function setupVideoPlayer() {
   const el = videoEl();
+  rc.playerInfo().then((i) => { useMpv = Boolean(i && i.mpv); }).catch(() => {});
+  const main = $('#video-surface').closest('.main');
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; placePlayer(); }); } };
+  main.addEventListener('scroll', later, { passive: true });
+  window.addEventListener('resize', later);
+  new ResizeObserver(later).observe($('#video-surface'));
+  new ResizeObserver(later).observe(main);
+  setInterval(placePlayer, 400); // catches layout changes nothing else reports
   const fromRemote = () => {
     const e = remoteExpect;
     if (!e || Date.now() > e.until) return false;
@@ -2034,11 +2103,33 @@ function setupVideoPlayer() {
     if (!vid.current || !el.getAttribute('src')) return;
     toast(`Can't play ${videoTitle(vid.current.name)}. The format may not be supported (MP4 and WebM work best), or the other PC went offline.`, 'error');
   });
+  rc.onPlayerAction((x) => {
+    mpvNow.playing = x.playing;
+    mpvNow.position = x.position;
+    if (S.watch && S.watch.active) rc.watchUpdate({ playing: x.playing, position: x.position, action: true }).catch(() => {});
+  });
+  rc.onPlayerTick((x) => {
+    mpvNow.playing = x.playing;
+    mpvNow.position = x.position;
+    if (S.watch && S.watch.active) rc.watchUpdate({ playing: x.playing, position: x.position }).catch(() => {});
+  });
+  rc.onPlayerFailed((x) => {
+    if (!vid.current) return;
+    toast(`Can't play ${videoTitle(vid.current.name)} (${x.message}). The file may be damaged, or the other PC went offline.`, 'error');
+    if (x.closed) closeVideo();
+  });
+  rc.onPlayerFullscreen(() => { lastRect = ''; placePlayer(); });
   rc.onWatchApply((x) => {
     if (!vid.current || vid.current.id !== x.video.id) {
       view = 'videos';
       render();
       openVideo(x.video.where, x.video.id, x.video.name, { autoplay: x.playing, at: x.position });
+      return;
+    }
+    if (useMpv) {
+      mpvNow.playing = x.playing;
+      mpvNow.position = x.position;
+      rc.playerApply({ playing: x.playing, position: x.position }).catch(() => {});
       return;
     }
     remote(x.playing, x.position, () => {
@@ -2047,12 +2138,110 @@ function setupVideoPlayer() {
     });
   });
   rc.onWatchSync((x) => {
+    if (useMpv) {
+      if (!mpvNow.playing || Date.now() - lastDriftFix < 5000 || Math.abs(mpvNow.position - x.position) <= DRIFT_S) return;
+      lastDriftFix = Date.now();
+      rc.playerApply({ playing: true, position: x.position }).catch(() => {});
+      return;
+    }
     if (el.paused || Date.now() - lastDriftFix < 5000 || Math.abs(el.currentTime - x.position) <= DRIFT_S) return;
     lastDriftFix = Date.now();
     remote(true, x.position, () => { el.currentTime = x.position; });
   });
   rc.onWatchEnded((x) => toast(`${x.from} stopped watching together. The video stays open for you.`));
   rc.onWatchInvite((x) => toast(`${x.from} wants to watch "${videoTitle(x.name)}" with you. Open the Videos page and click Join.`));
+}
+
+// ----- video panel (right side): what it is, from Wikipedia, plus the file's details
+
+let vdrawer = null; // { where, id, name, size, mtime, about, details }
+
+function openVideoDrawer(where, v) {
+  if (vdrawer && vdrawer.where === where && vdrawer.id === v.id) { closeVideoDrawer(); return; }
+  const mine = { where, id: v.id, name: v.name, size: v.size, mtime: v.mtime, about: undefined, details: undefined };
+  vdrawer = mine;
+  renderDrawer();
+  renderVideos();
+  const again = () => { if (vdrawer === mine) renderDrawer(); };
+  rc.videoAbout(v.name).then((a) => { mine.about = a; }, () => { mine.about = null; }).finally(again);
+  rc.videoInfo(where, v.id).then((d) => { mine.details = d; }, () => { mine.details = null; }).finally(again);
+}
+
+function closeVideoDrawer() {
+  vdrawer = null;
+  renderDrawer();
+  renderVideos();
+}
+
+const CODECS = {
+  h264: 'H.264', hevc: 'H.265 (HEVC)', h265: 'H.265 (HEVC)', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', mpeg4: 'MPEG-4', mpeg2video: 'MPEG-2',
+  msmpeg4v3: 'DivX 3', wmv3: 'WMV 9', vc1: 'VC-1', mjpeg: 'Motion JPEG', theora: 'Theora',
+  aac: 'AAC', mp3: 'MP3', ac3: 'Dolby Digital (AC-3)', eac3: 'Dolby Digital Plus', truehd: 'Dolby TrueHD', dts: 'DTS',
+  opus: 'Opus', vorbis: 'Vorbis', flac: 'FLAC', pcm_s16le: 'PCM', wmav2: 'WMA', mp2: 'MP2',
+};
+const niceCodec = (c) => (c ? CODECS[c] || c.toUpperCase() : null);
+const CHANNELS = { 1: 'mono', 2: 'stereo', 6: '5.1', 8: '7.1' };
+
+function fmtLength(sec) {
+  if (!sec) return null;
+  const s = Math.round(sec);
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return hh ? `${hh} h ${mm} min` : mm ? `${mm} min ${String(ss).padStart(2, '0')} s` : `${ss} s`;
+}
+
+function renderVideoDrawer(el) {
+  const d = vdrawer;
+  if (!d) {
+    el.hidden = true;
+    document.body.classList.remove('drawer-open');
+    return;
+  }
+  el.hidden = false;
+  document.body.classList.add('drawer-open');
+  const a = d.about;
+  const wiki = a && a.wiki;
+  const name = buddyName();
+  const online = S.buddy && S.buddy.status === 'online';
+  const w = S.watch || {};
+  const title = a && a.title ? (a.kind === 'episode' ? a.show : a.title) : videoTitle(d.name);
+  const facts = [];
+  if (a && a.kind === 'episode') facts.push(`Season ${a.season} · Episode ${a.episode}`);
+  if (a && a.year && !(wiki && String(wiki.description).includes(String(a.year)))) facts.push(String(a.year));
+  if (wiki && wiki.description) facts.push(wiki.description);
+  const folder = d.name.includes('/') ? d.name.split('/').slice(0, -1).join(' / ') : null;
+  const det = d.details || {};
+  const lines = [
+    ['File', d.name.split('/').pop()],
+    folder ? ['Folder', folder] : null,
+    ['Size', fmtBytes(d.size)],
+    ['Length', fmtLength(det.duration)],
+    ['Picture', [det.width && det.height ? `${det.width}×${det.height}` : null, niceCodec(det.video)].filter(Boolean).join(' · ') || null],
+    ['Sound', [niceCodec(det.audio), CHANNELS[det.channels] || (det.channels ? `${det.channels} channels` : null)].filter(Boolean).join(' · ') || null],
+    ['From', d.where === 'buddy' ? `${name}'s PC` : 'Your videos folder'],
+  ].filter((x) => x && x[1]);
+  mount(el,
+    h('div', { class: 'drawer-head' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'drawer-title' }, title),
+        h('div', { class: 'muted small' }, facts.join(' · '))),
+      h('button', { class: 'btn small', title: 'Close', onclick: closeVideoDrawer }, '✕')),
+    wiki && wiki.poster ? h('img', { class: 'drawer-cover', src: wiki.poster, alt: '' }) : null,
+    h('div', { class: 'drawer-actions' },
+      h('button', { class: 'btn primary', onclick: () => openVideo(d.where, d.id, d.name) }, '▶ Watch'),
+      online ? h('button', { class: 'btn', disabled: Boolean(w.active), onclick: () => startTogether(d.where, d.id, d.name) }, `Watch with ${name}`) : null),
+    h('div', { class: 'drawer-section' },
+      h('h2', {}, 'About'),
+      a === undefined ? h('p', { class: 'muted small' }, 'Looking it up…')
+        : wiki ? h('div', {},
+          h('p', { class: 'drawer-desc' }, wiki.text),
+          h('button', { class: 'link-btn small', onclick: () => act(() => rc.openUrl(wiki.url)) }, `From Wikipedia: ${wiki.title}`))
+          : h('p', { class: 'muted small' }, 'No description found for this one. Films and shows are found best when the file or folder is named like "Title (Year)" or "Show S01E02".')),
+    h('div', { class: 'drawer-section' },
+      h('h2', {}, 'File'),
+      h('dl', { class: 'video-facts' }, ...lines.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+      d.details === undefined ? h('p', { class: 'muted small', style: 'margin:0' }, 'Reading the file…') : null));
 }
 
 // ----- Patcher page -------------------------------------------------------------

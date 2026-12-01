@@ -13,9 +13,11 @@ protocol.registerSchemesAsPrivileged([
 const path = require('path');
 const { Controller } = require('./controller');
 const config = require('./config');
+const { PlayerWindow, tmpDirFor } = require('./player-window');
 
 let win = null;
 let controller = null;
+let player = null; // the mpv video player, drawn inside the window
 let logFile = null;
 
 /** Append to <data>/logs/main.log (kept under ~1 MB) so problems can be looked into afterwards. */
@@ -185,6 +187,7 @@ function wireIpc() {
   handle('videos:buddy', () => controller.buddyVideos());
   handle('videos:info', (where, id) => (String(where) === 'buddy' ? controller.buddyVideoInfo(String(id)) : controller.videoInfo(String(id))));
   handle('videos:fix', (id) => controller.fixVideo(String(id)));
+  handle('videos:about', (name) => controller.videoAbout(String(name || '')));
   handle('videos:openFolder', async () => {
     const dir = controller.cfg.videosDir;
     if (!dir) throw new Error('Pick a videos folder first');
@@ -294,6 +297,7 @@ app.whenReady().then(async () => {
     version: app.getVersion(),
     downloadsDir: app.getPath('downloads'),
     trash: (p) => shell.trashItem(p),
+    mpvExe: require('./mpv').findMpv(),
     updateFeedDefault: (require('../../package.json').retroconnect || {}).updateFeedUrl || '',
     githubRepo: (require('../../package.json').retroconnect || {}).githubRepo || '',
     // Only an installed copy can update itself; the portable exe and `npm start` can't.
@@ -309,7 +313,9 @@ app.whenReady().then(async () => {
       ? path.join(process.env.LOCALAPPDATA, 'RetroConnect', 'RetroArch')
       : path.join(dataDir, 'RetroArch'),
   });
+  player = new PlayerWindow({ getWin: () => win, send, controller, tmpDir: tmpDirFor(dataDir), log: fileLog });
   wireIpc();
+  player.wire(handle);
   wireController();
   controller.on('log', (e) => fileLog(`${e.level || 'info'}: ${e.message}`));
   await controller.init();
@@ -334,6 +340,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', async () => {
+  if (player) player.dispose();
   if (controller) await controller.dispose();
   app.quit();
 });

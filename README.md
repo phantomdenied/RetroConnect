@@ -72,19 +72,20 @@ mismatched files. Then RetroArch launches and connects for both of you.
   texture packs, mods, whole folders). Your buddy sees it within seconds and chooses
   Download or Dismiss; it lands in a RetroConnect folder inside Downloads (changeable in Settings).
   Only the files you add are reachable, by hash; downloads resume and are checked.
-- **Videos** page: pick a folder of videos (MP4, WebM, MOV, MKV) and your buddy
-  can watch them straight from your PC, no download first, with seeking. Only
-  videos in that folder are reachable. **Watch with ...** invites your buddy to
-  watch together: once they join, play, pause and skipping happen for both of
-  you, whoever presses them, and the joiner is kept within about a second of
-  the person who started it.
-  Videos whose sound the player can't play (AC-3/Dolby, DTS: common in
-  Blu-ray rips; the volume button is greyed out) or whose picture it can't
-  show (HEVC, XviD, VC-1) get a **Fix sound** / **Convert it** button. It uses
-  ffmpeg (found on your PC, or downloaded once, about 100 MB) to convert just
-  the sound to AAC, copying the picture untouched (a minute or two for a
-  movie), or the picture too when needed (slow). The result keeps the name, as
-  .mp4; the original goes to the Recycle Bin.
+- **Videos** page: pick a folder of videos (MP4, MKV, AVI, MOV, WMV, WebM and
+  more) and your buddy can watch them straight from your PC, no download first,
+  with seeking. Only videos in that folder are reachable. They play in
+  [mpv](https://mpv.io), bundled with the app and shown inside the window, so
+  any picture or sound format works (Dolby/AC-3, DTS, HEVC, subtitles); press
+  **Full screen**, F or double-click for full screen, Esc to leave it.
+  **Watch with ...** invites your buddy to watch together: once they join,
+  play, pause and skipping happen for both of you, whoever presses them, and
+  the joiner is kept within about a second of the person who started it.
+  Click a video for a panel with what it is (title, year, poster and
+  description from Wikipedia, worked out from names like `Title (Year)` or
+  `Show S01E02`) and the file's details (length, resolution, sound format).
+  Copies without the bundled player fall back to the built-in one, with a
+  **Fix sound** button (ffmpeg) for formats it can't play.
 - **Game panel**: click a game for its cover, a short description (from Wikipedia)
   and its cheats, from RetroArch's cheat folder (one click downloads libretro's
   cheat database if it isn't there yet). Tick the cheats you want:

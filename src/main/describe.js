@@ -113,4 +113,4 @@ async function describe(cache, romPath, { fetchImpl = globalThis.fetch } = {}) {
   return r ? { ...r, source: 'Wikipedia' } : null;
 }
 
-module.exports = { describe, cleanTitle, titleFits, DescriptionCache };
+module.exports = { describe, cleanTitle, titleFits, DescriptionCache, getJson, UA };

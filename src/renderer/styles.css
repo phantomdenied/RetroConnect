@@ -310,8 +310,13 @@ div.drawer-cover { height: 120px; display: flex; align-items: center; justify-co
 .btn.warn { border-color: var(--warn); color: var(--warn); background: transparent; }
 
 /* Videos */
-.video-stage { padding: 12px; }
-.video-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.video-stage { padding: 12px; position: sticky; top: -24px; z-index: 5; }
+.video-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; }
+.video-facts dt { color: var(--muted, #9aa); }
+.video-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.video-surface { width: 100%; aspect-ratio: 16 / 9; max-height: 58vh; background: #000; border-radius: 4px; }
+.video-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.video-bar > div:first-child { flex: 1 1 240px !important; }
 .video-bar .title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #video-el { display: block; width: 100%; max-height: 70vh; background: #000; }
 .video-invite { border-color: var(--accent); }

@@ -16,13 +16,15 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 
-// What the built-in player (Chromium) can play. .mov is usually H.264, which
-// Chromium plays when told it's MP4.
+// Video files we share. The bundled player (mpv) plays all of them.
 const VIDEO_TYPES = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/mp4',
   '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.ogv': 'video/ogg',
+  '.avi': 'video/x-msvideo', '.divx': 'video/x-msvideo', '.wmv': 'video/x-ms-wmv', '.asf': 'video/x-ms-asf',
+  '.flv': 'video/x-flv', '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg', '.vob': 'video/mpeg',
+  '.ts': 'video/mp2t', '.m2ts': 'video/mp2t', '.mts': 'video/mp2t', '.3gp': 'video/3gpp',
 };
-const OTHER_VIDEO = /\.(avi|wmv|flv|mpg|mpeg|3gp|ts|vob|divx)$/i;
+const OTHER_VIDEO = /\.(rm|rmvb)$/i; // counted, not shared
 const MAX_VIDEOS = 2000;
 const MAX_DEPTH = 6;
 const LIST_TTL_MS = 15000;

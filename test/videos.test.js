@@ -35,7 +35,7 @@ test('video folder: playable videos listed (sub-folders too), others counted, no
   write(path.join(dir, 'Intro.mp4'), Buffer.alloc(100, 1));
   write(path.join(dir, 'Lessons', 'Part 10.webm'), 'w');
   write(path.join(dir, 'Lessons', 'Part 2.mov'), 'm');
-  write(path.join(dir, 'old.avi'), 'a');
+  write(path.join(dir, 'old.rmvb'), 'a');
   write(path.join(dir, 'notes.txt'), 'n');
   const shelf = new videos.VideoShelf(() => dir);
   const r = await shelf.list();

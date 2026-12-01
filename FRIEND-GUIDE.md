@@ -121,9 +121,11 @@ pause, play or skip, and it happens on both screens.
 To share your own videos, click **Choose folder** under **Your videos** and pick
 the folder they're in.
 
-**No sound (the volume button is greyed out)?** Some videos have sound the
-player can't play. A line above the video says so. If it's your video, click
-**Fix sound** and wait a minute or two. If it's mine, tell me and I'll fix it.
+Click a video's name (not the buttons) and a panel opens on the right with
+what it is: the poster, the year and a short description.
+
+**Full screen:** click **Full screen** above the video, or double-click the
+video. Press **Esc** to go back.
 
 ## Cheats
 

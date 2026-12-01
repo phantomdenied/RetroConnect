@@ -27,6 +27,8 @@ const patcher = require('./patcher');
 const cheats = require('./cheats');
 const cheatcodes = require('./cheatcodes');
 const describe = require('./describe');
+const videoinfo = require('./videoinfo');
+const mpvLib = require('./mpv');
 const content = require('./content');
 const netcheck = require('./netcheck');
 const savesLib = require('./saves');
@@ -91,6 +93,7 @@ class Controller extends EventEmitter {
     netplaySend = netplayControl.sendCommand,
     downloadsDir = path.join(require('os').homedir(), 'Downloads'),
     trash = (p) => fs.promises.rm(p, { force: true }), // the app passes the Recycle Bin
+    mpvExe = null, // the bundled video player, used to read a video's details
   } = {}) {
     super();
     this.dataDir = dataDir;
@@ -154,7 +157,10 @@ class Controller extends EventEmitter {
     this.invitedParty = null; // last invite we announced
     this.watchTimer = null;
     this.toolsDir = path.join(dataDir, 'tools');
-    this.videoInfoCache = new Map(); // video id -> what (if anything) needs fixing
+    this.videoInfoCache = new Map(); // video id -> details (and what, if anything, needs fixing)
+    this.mpvExe = mpvExe;
+    this.videoAbouts = new describe.DescriptionCache(path.join(dataDir, 'video-descriptions.json'));
+    this.posterDir = path.join(dataDir, 'video-posters');
     this.descriptions = new describe.DescriptionCache(path.join(dataDir, 'descriptions.json'));
     this.cheatState = null; // { romSha: [cheat indices switched on] }
     this.trash = trash;
@@ -760,6 +766,13 @@ class Controller extends EventEmitter {
     if (!v) throw new Error("That video isn't in your videos folder any more");
     const key = `${v.id}`;
     if (this.videoInfoCache.has(key)) return this.videoInfoCache.get(key);
+    if (this.mpvExe) {
+      // The bundled player plays every format, so nothing needs fixing; it just tells us the details.
+      const d = await mpvLib.probe({ exe: this.mpvExe, tmpDir: path.join(this.dataDir, 'tmp'), file: v.path });
+      const info = { fix: null, why: null, ...d };
+      this.videoInfoCache.set(key, info);
+      return info;
+    }
     const ffmpeg = this.ffmpegPath();
     if (!ffmpeg) return { unknown: true, needFfmpeg: true };
     const a = await mediafix.probe(ffmpeg, v.path);
@@ -772,10 +785,14 @@ class Controller extends EventEmitter {
   async buddyVideoInfo(id) {
     try {
       const r = await this.client().getJson(`/api/video-info/${id}`);
+      const num = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 && x < 1e7 ? x : 0);
+      const codec = (x) => (typeof x === 'string' && /^[a-z0-9_.-]{1,40}$/i.test(x) ? x.toLowerCase() : null);
       return {
         fix: r.fix === 'audio' || r.fix === 'all' ? r.fix : null,
         why: typeof r.why === 'string' ? r.why.slice(0, 300) : null,
         unknown: Boolean(r.unknown),
+        duration: num(r.duration), width: num(r.width), height: num(r.height), channels: num(r.channels),
+        video: codec(Array.isArray(r.video) ? r.video[0] : r.video), audio: codec(Array.isArray(r.audio) ? r.audio[0] : r.audio),
       };
     } catch {
       return { unknown: true };
@@ -823,6 +840,52 @@ class Controller extends EventEmitter {
   /** One of our shared videos, by id ({ path, type, size }), or null. */
   async videoFile(id) {
     return this.videos.lookup(String(id));
+  }
+
+  /**
+   * What a video is, from its name: { kind, title, year, show, season, episode, wiki }.
+   * wiki = { title, description, text, url, poster (data: URL) } from Wikipedia, or null.
+   */
+  async videoAbout(name) {
+    const parsed = videoinfo.parseVideoName(String(name || '').slice(0, 500));
+    const key = videoinfo.videoKey(parsed);
+    let hit = this.videoAbouts.get(key);
+    if (!hit) {
+      if (!this.videoAbouts.pending.has(key)) {
+        this.videoAbouts.pending.set(key, videoinfo.lookupVideo(parsed, { fetchImpl: this.fetchImpl })
+          .then(async (r) => {
+            if (r && r.poster) r.posterFile = await this.fetchPoster(r.poster).catch(() => null);
+            const value = r ? { ...r, text: r.text } : { text: null };
+            this.videoAbouts.set(key, value);
+            return value;
+          })
+          .finally(() => this.videoAbouts.pending.delete(key)));
+      }
+      hit = await this.videoAbouts.pending.get(key);
+    }
+    let wiki = null;
+    if (hit && hit.text) {
+      let poster = null;
+      if (hit.posterFile) {
+        const buf = await fs.promises.readFile(path.join(this.posterDir, hit.posterFile)).catch(() => null);
+        if (buf) poster = `data:${/\.png$/i.test(hit.posterFile) ? 'image/png' : 'image/jpeg'};base64,${buf.toString('base64')}`;
+      }
+      wiki = { title: hit.title, description: hit.description, text: hit.text, url: hit.url, poster };
+    }
+    return { ...parsed, wiki };
+  }
+
+  /** Save a Wikipedia poster image; returns its file name in posterDir. */
+  async fetchPoster(url) {
+    if (!/^https:\/\/upload\.wikimedia\.org\//.test(url)) return null;
+    const res = await this.fetchImpl(url, { headers: { 'User-Agent': describe.UA } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 2 * 1024 * 1024) return null;
+    const name = `${crypto.createHash('sha256').update(url).digest('hex').slice(0, 24)}${/\.png$/i.test(url) ? '.png' : '.jpg'}`;
+    await fs.promises.mkdir(this.posterDir, { recursive: true });
+    await fs.promises.writeFile(path.join(this.posterDir, name), buf);
+    return name;
   }
 
   buddyName() {
