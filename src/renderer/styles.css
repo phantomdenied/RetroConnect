@@ -251,6 +251,10 @@ table.cores td:first-child { width: 70px; font-family: var(--mono); color: var(-
 .systems { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 16px; margin-top: 10px; }
 .sys-row { align-items: center; margin-bottom: 6px; }
 .toggle.static { cursor: default; }
+.get-filters { margin-top: 10px; }
+#get-search .row > select { width: auto; flex: 0 1 auto; min-width: 0; max-width: 280px; }
+.get-tick { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-size: 13px; }
+.get-tick input { accent-color: var(--accent); }
 
 .player-tag { display: inline-block; margin-left: 10px; font-size: 12px; font-weight: 700; color: var(--accent-2); background: rgba(94,231,255,.1); border: 1px solid rgba(94,231,255,.3); border-radius: 999px; padding: 1px 9px; vertical-align: 2px; }
 .p1-select { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 600; }

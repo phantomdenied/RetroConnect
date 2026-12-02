@@ -331,7 +331,7 @@ test('games go into the folder that already holds that system, else the list\'s 
   makeSourceDb(path.join(dir, 'src.db'));
   fs.mkdirSync(cats, { recursive: true });
   await catalog.buildIndex(path.join(dir, 'src.db'), path.join(cats, 'lolroms.games.db'));
-  fs.writeFileSync(path.join(cats, 'catalogs.json'), JSON.stringify({ lolroms: { games: 4, builtAt: Date.now() } }));
+  fs.writeFileSync(path.join(cats, 'catalogs.json'), JSON.stringify({ lolroms: { games: 4, builtAt: Date.now(), version: catalog.INDEX_VERSION } }));
 
   const c = new Controller({ dataDir: path.join(dir, 'data'), catalogDir: cats, fetchImpl: async () => { throw new Error('offline'); } });
   await c.saveSettings({ romsDir: roms });

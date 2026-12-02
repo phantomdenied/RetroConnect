@@ -122,6 +122,7 @@ contextBridge.exposeInMainWorld('rc', {
   getQueue: (list) => call('get:queue', list),
   getAction: (op, id) => call('get:action', op, id),
   getShow: (id) => call('get:show', id),
+  getSetAtOnce: (n) => call('get:setAtOnce', n),
   onGetGames: on('getgames'),
   onState: on('state'),
   onLog: on('log'),

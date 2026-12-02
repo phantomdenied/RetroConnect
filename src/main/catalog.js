@@ -19,6 +19,7 @@ const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const systems = require('./systems');
 const { isContentFile } = require('./library');
+const romtags = require('./romtags');
 
 const REPO = 'https://github.com/crtgamers/dpanahub-rdm';
 const RAW = `${REPO}/raw/main/resources`;
@@ -31,7 +32,7 @@ const SOURCES = [
 ];
 const BY_ID = new Map(SOURCES.map((s) => [s.id, s]));
 
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2; // 2: region, language, version tags and a per-game key (for the filters)
 const BATCH = 20000; // rows read per step while indexing, so the app stays responsive
 
 function sourceInfo(id) {
@@ -78,6 +79,57 @@ function collectionOf(segments) {
 
 const nextTick = () => new Promise((r) => setImmediate(r));
 
+/** The filter columns for one file: [gkey, regions, langs, flags, rank]. */
+function tagColumns(name, collection) {
+  const info = romtags.parseName(name);
+  return [info.key, romtags.listText(info.regions), romtags.listText(info.langs), info.flags, romtags.baseRank(info, collection || '')];
+}
+
+const TAG_COLUMNS = [['gkey', 'TEXT'], ['regions', 'TEXT'], ['langs', 'TEXT'], ['flags', 'INTEGER'], ['rank', 'INTEGER']];
+
+function finishIndex(db) {
+  db.exec(`CREATE INDEX IF NOT EXISTS games_system ON games (system, lname);
+    CREATE INDEX IF NOT EXISTS games_lname ON games (lname);
+    CREATE INDEX IF NOT EXISTS games_key ON games (system, gkey);
+    CREATE INDEX IF NOT EXISTS games_gkey ON games (gkey, system, lname);`);
+  const collections = db.prepare("SELECT collection, COUNT(*) AS n FROM games WHERE collection != '' GROUP BY collection ORDER BY n DESC").all().map((r) => r.collection);
+  const setMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+  setMeta.run('version', String(INDEX_VERSION));
+  setMeta.run('collections', JSON.stringify(collections));
+}
+
+/**
+ * Bring an index made by an older RetroConnect up to date (adds the filter
+ * columns, worked out from the file names it already has). No download needed.
+ */
+async function upgradeIndex(file, { onProgress = null } = {}) {
+  const { DatabaseSync } = sqlite();
+  const db = new DatabaseSync(file);
+  try {
+    const have = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
+    for (const [col, type] of TAG_COLUMNS) if (!have.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} ${type}`);
+    const total = db.prepare('SELECT COUNT(*) AS n FROM games').get().n;
+    const page = db.prepare('SELECT id, name, collection FROM games WHERE id > ? ORDER BY id LIMIT ?');
+    const update = db.prepare('UPDATE games SET gkey = ?, regions = ?, langs = ?, flags = ?, rank = ? WHERE id = ?');
+    let last = -1;
+    let done = 0;
+    for (;;) {
+      const rows = page.all(last, BATCH);
+      if (!rows.length) break;
+      db.exec('BEGIN');
+      for (const r of rows) update.run(...tagColumns(r.name, r.collection), r.id);
+      db.exec('COMMIT');
+      last = rows[rows.length - 1].id;
+      done += rows.length;
+      if (onProgress) onProgress(done, total);
+      await nextTick();
+    }
+    finishIndex(db);
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Build our index from a downloaded list. Reads `srcFile`, writes `outFile`.
  * Returns the number of games kept. Works in batches and yields between them.
@@ -111,9 +163,10 @@ async function buildIndex(srcFile, outFile, { onProgress = null } = {}) {
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE games (
         id INTEGER PRIMARY KEY, system TEXT NOT NULL, name TEXT NOT NULL, lname TEXT NOT NULL,
-        size INTEGER, modified TEXT, url TEXT NOT NULL, dir TEXT NOT NULL, collection TEXT, folder TEXT
+        size INTEGER, modified TEXT, url TEXT NOT NULL, dir TEXT NOT NULL, collection TEXT, folder TEXT,
+        gkey TEXT, regions TEXT, langs TEXT, flags INTEGER, rank INTEGER
       );`);
-    const insert = out.prepare('INSERT INTO games (id, system, name, lname, size, modified, url, dir, collection, folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insert = out.prepare('INSERT INTO games (id, system, name, lname, size, modified, url, dir, collection, folder, gkey, regions, langs, flags, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const total = src.prepare("SELECT COUNT(*) AS n FROM elements WHERE type = 'file'").get().n;
     const page = src.prepare("SELECT id, parent_id AS parent, name, size_bytes AS size, modified_date AS modified, url FROM elements WHERE type = 'file' AND id > ? ORDER BY id LIMIT ?");
     let last = -1;
@@ -129,7 +182,7 @@ async function buildIndex(srcFile, outFile, { onProgress = null } = {}) {
         const name = fileName(r.name, r.url);
         if (!isContentFile(name)) continue;
         // Sizes in the lists are often rounded ("28.5 KB"): shown as a guide, never used to check a download.
-        insert.run(r.id, w.system, name, name.toLowerCase(), r.size == null ? null : Number(r.size), r.modified || null, r.url, w.dirName, w.collection, w.folder);
+        insert.run(r.id, w.system, name, name.toLowerCase(), r.size == null ? null : Number(r.size), r.modified || null, r.url, w.dirName, w.collection, w.folder, ...tagColumns(name, w.collection));
         kept++;
       }
       out.exec('COMMIT');
@@ -138,10 +191,8 @@ async function buildIndex(srcFile, outFile, { onProgress = null } = {}) {
       if (onProgress) onProgress(seen, total);
       await nextTick();
     }
-    out.exec('CREATE INDEX games_system ON games (system, lname); CREATE INDEX games_lname ON games (lname);');
-    const setMeta = out.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
-    setMeta.run('version', String(INDEX_VERSION));
-    setMeta.run('games', String(kept));
+    finishIndex(out);
+    out.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('games', String(kept));
     out.close();
     src.close();
     await fsp.rm(outFile, { force: true });
@@ -193,6 +244,35 @@ class Catalogs {
     this.errors = new Map(); // source id -> last error message
     this.dbs = new Map(); // source id -> open index
     this.updates = new Map(); // source id -> true when a newer list was published
+    this.collCache = new Map(); // source id -> collection names in its index
+  }
+
+  /** Lists made by an older RetroConnect that need the filter columns added. */
+  needsUpgrade(id) {
+    return this.installed(id) && (Number(this.meta[id].version) || 1) < INDEX_VERSION;
+  }
+
+  /** Update older lists for the filters (on this PC, from the names they already have). */
+  async upgradeAll(onChange = () => {}) {
+    for (const s of SOURCES) {
+      if (!this.needsUpgrade(s.id) || this.jobs.has(s.id)) continue;
+      const job = { stage: 'upgrade', done: 0, total: 0 };
+      this.jobs.set(s.id, job);
+      this.errors.delete(s.id);
+      onChange();
+      try {
+        this.close(s.id);
+        await upgradeIndex(this.indexFile(s.id), { onProgress: (done, total) => { job.done = done; job.total = total; onChange(); } });
+        this.meta[s.id].version = INDEX_VERSION;
+        this.saveMeta();
+      } catch (err) {
+        this.errors.set(s.id, `Couldn't update this list for the filters (${err.message}). Re-download it.`);
+      } finally {
+        this.jobs.delete(s.id);
+        this.collCache.delete(s.id);
+        onChange();
+      }
+    }
   }
 
   indexFile(id) { return path.join(this.dir, `${id}.games.db`); }
@@ -266,7 +346,9 @@ class Catalogs {
         etag: res.headers.get('etag') || null,
         lastModified: res.headers.get('last-modified') || null,
         size: job.total,
+        version: INDEX_VERSION,
       };
+      this.collCache.delete(src.id);
       this.saveMeta();
       this.updates.delete(src.id);
       return games;
@@ -300,6 +382,7 @@ class Catalogs {
     this.close(src.id);
     await fsp.rm(this.indexFile(src.id), { force: true });
     delete this.meta[src.id];
+    this.collCache.delete(src.id);
     this.updates.delete(src.id);
     this.errors.delete(src.id);
     this.saveMeta();
@@ -321,29 +404,85 @@ class Catalogs {
     }
   }
 
+  /** Lists that can be searched now. */
+  searchable(source = '') {
+    return SOURCES.map((s) => s.id).filter((id) => (!source || id === source) && this.installed(id) && !this.jobs.has(id) && !this.needsUpgrade(id));
+  }
+
   /**
    * Search the installed lists. Every word must appear in the file name.
-   * Returns { rows, more } with rows sorted by name; `more` says another page exists.
+   * Filters: system, source, region, lang, collection; hidePre (betas, demos,
+   * prototypes, BIOS files), hideBad (bad dumps, hacks, cracks, pirate copies);
+   * oneEach keeps only the best version of each game (by region, then quality).
+   * Returns { rows, more } sorted by name; `more` says another page exists.
    */
-  search({ q = '', system = '', source = '', limit = 100, offset = 0 } = {}) {
+  search({ q = '', system = '', source = '', region = '', lang = '', collection = '', hidePre = false, hideBad = false, oneEach = false, limit = 100, offset = 0 } = {}) {
     limit = Math.max(1, Math.min(500, Number(limit) || 100));
     offset = Math.max(0, Number(offset) || 0);
-    const ids = SOURCES.map((s) => s.id).filter((id) => (!source || id === source) && this.installed(id) && !this.jobs.has(id));
-    const terms = likeTerms(q);
+    region = romtags.REGIONS.includes(region) ? region : '';
+    lang = romtags.LANGS.includes(lang) ? lang : '';
     const where = [];
     const args = [];
     if (system) { where.push('system = ?'); args.push(String(system)); }
-    for (const t of terms) { where.push("lname LIKE ? ESCAPE '\\'"); args.push(t); }
-    const sql = `SELECT id, system, name, size, modified, collection, folder FROM games${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY lname LIMIT ?`;
+    for (const t of likeTerms(q)) { where.push("lname LIKE ? ESCAPE '\\'"); args.push(t); }
+    // World releases count for every region.
+    if (region) where.push(region === 'world' ? "regions LIKE '%,world,%'" : `(regions LIKE '%,${region},%' OR regions LIKE '%,world,%')`);
+    if (lang) where.push(`langs LIKE '%,${lang},%'`);
+    if (collection) { where.push('collection = ?'); args.push(String(collection)); }
+    if (hidePre) where.push(`(flags & ${romtags.FLAG.PRERELEASE | romtags.FLAG.BIOS}) = 0`);
+    if (hideBad) where.push(`(flags & ${romtags.FLAG.BAD}) = 0`);
+    const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+    const cols = 'id, system, name, size, modified, collection, folder, gkey';
+    let sql;
+    if (oneEach) {
+      // Lower score = better: the region asked for (or USA), then World, Europe...; English first for those.
+      const order = romtags.regionOrder(region);
+      const regionScore = `CASE ${order.map((r, i) => `WHEN regions LIKE '%,${r},%' THEN ${i * 50}`).join(' ')} ELSE 450 END`;
+      const english = ['', 'usa', 'world', 'europe', 'australia'].includes(region) && !lang ? " + CASE WHEN langs LIKE '%,en,%' THEN 0 ELSE 60 END" : '';
+      sql = `SELECT ${cols}, MIN(rank + ${regionScore}${english}) AS score, COUNT(*) AS versions FROM games${whereSql} GROUP BY ${system ? 'system, gkey' : 'gkey, system'} ORDER BY gkey, system LIMIT ?`;
+    } else {
+      sql = `SELECT ${cols} FROM games${whereSql} ORDER BY lname LIMIT ?`;
+    }
     // Each list gives its first offset+limit+1 matches; merged, sorted and cut to the page.
     let rows = [];
-    for (const id of ids) {
+    for (const id of this.searchable(source)) {
       for (const r of this.open(id).prepare(sql).all(...args, offset + limit + 1)) rows.push({ ...r, source: id });
     }
-    rows.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.source.localeCompare(b.source));
+    if (oneEach) {
+      // The same game in two lists: keep the better copy (LoLROMs last: it often won't send files to apps).
+      const best = new Map();
+      for (const r of rows) {
+        r.score += r.source === 'lolroms' ? 30 : 0;
+        const k = `${r.system}|${r.gkey}`;
+        const had = best.get(k);
+        if (!had) best.set(k, r);
+        else {
+          const keep = r.score < had.score ? r : had;
+          keep.versions = had.versions + r.versions;
+          best.set(k, keep);
+        }
+      }
+      rows = [...best.values()].sort((a, b) => (a.gkey < b.gkey ? -1 : a.gkey > b.gkey ? 1 : a.system.localeCompare(b.system)));
+    } else {
+      rows.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.source.localeCompare(b.source));
+    }
     const more = rows.length > offset + limit;
-    rows = rows.slice(offset, offset + limit);
+    rows = rows.slice(offset, offset + limit).map(({ gkey, score, ...r }) => r);
     return { rows, more };
+  }
+
+  /** Collection names (No-Intro, Redump, TOSEC...) in the searchable lists, biggest first. */
+  collections() {
+    const out = [];
+    for (const id of this.searchable()) {
+      if (!this.collCache.has(id)) {
+        let list = [];
+        try { list = JSON.parse(this.open(id).prepare("SELECT value FROM meta WHERE key = 'collections'").get().value); } catch { /* none */ }
+        this.collCache.set(id, list);
+      }
+      for (const c of this.collCache.get(id)) if (!out.includes(c)) out.push(c);
+    }
+    return out;
   }
 
   /** One game by list and id, with its download URL and folder (never trusted from the window). */
@@ -359,11 +498,11 @@ class Catalogs {
   systemsAvailable() {
     const out = new Set();
     for (const s of SOURCES) {
-      if (!this.installed(s.id) || this.jobs.has(s.id)) continue;
+      if (!this.searchable().includes(s.id)) continue;
       for (const r of this.open(s.id).prepare('SELECT DISTINCT system FROM games').all()) out.add(r.system);
     }
     return [...out];
   }
 }
 
-module.exports = { Catalogs, SOURCES, sourceInfo, buildIndex, matchFolder, fileName, collectionOf, likeTerms, extract7z, INDEX_VERSION };
+module.exports = { Catalogs, SOURCES, sourceInfo, buildIndex, upgradeIndex, matchFolder, fileName, collectionOf, likeTerms, extract7z, INDEX_VERSION };

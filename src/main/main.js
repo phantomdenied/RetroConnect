@@ -226,6 +226,7 @@ function wireIpc() {
   handle('get:search', (opts) => controller.catalogSearch(opts || {}));
   handle('get:queue', (list) => controller.queueGames(Array.isArray(list) ? list : []));
   handle('get:action', (op, id) => controller.romDownloadAction(String(op), id == null ? null : String(id)));
+  handle('get:setAtOnce', (n) => controller.setDownloadsAtOnce(Number(n)));
   handle('get:show', (id) => { shell.showItemInFolder(controller.romDownloadFile(String(id))); return true; });
 }
 

@@ -192,7 +192,9 @@ class Controller extends EventEmitter {
     try { this.history = { favorites: [], plays: [], ...JSON.parse(require('fs').readFileSync(this.historyFile, 'utf8')) }; } catch { /* first run */ }
     await this.applyConfig();
     this.startPolling();
+    this.romDownloads.concurrency = this.cfg.getDownloadsAtOnce;
     this.romDownloads.start();
+    this.upgradeCatalogs();
     return this.state();
   }
 
@@ -325,6 +327,7 @@ class Controller extends EventEmitter {
   async saveSettings(partial) {
     const next = config.normalize({ ...this.cfg, ...partial });
     this.cfg = config.save(this.configFile, next);
+    this.romDownloads.concurrency = this.cfg.getDownloadsAtOnce;
     this.buddy = { status: this.cfg.peerAddress ? 'checking' : 'unset' };
     await this.applyConfig();
     this.pollNow();
@@ -2078,7 +2081,32 @@ class Controller extends EventEmitter {
         where: romsDir && it.dest.startsWith(romsDir) ? path.relative(romsDir, it.dest) : it.dest,
       })),
       romsDir,
+      collections: this.catalogs.collections(),
+      downloadsAtOnce: this.cfg.getDownloadsAtOnce,
     };
+  }
+
+  /** Lists downloaded by an older version get the filter info added (once, in the background). */
+  upgradeCatalogs() {
+    let last = 0;
+    const onChange = () => {
+      const now = Date.now();
+      if (now - last < 250) return;
+      last = now;
+      this.emit('getgames');
+    };
+    this.catalogs.upgradeAll(onChange)
+      .catch((err) => this.log(`Updating the game lists: ${err.message}`, 'warn'))
+      .finally(() => this.emit('getgames'));
+  }
+
+  /** How many games download at once (1-4). Saved with the settings. */
+  setDownloadsAtOnce(n) {
+    this.cfg = config.save(this.configFile, config.normalize({ ...this.cfg, getDownloadsAtOnce: Number(n) }));
+    this.romDownloads.concurrency = this.cfg.getDownloadsAtOnce;
+    this.romDownloads.pump();
+    this.emit('getgames');
+    return this.cfg.getDownloadsAtOnce;
   }
 
   /** Download a site's game list (or a newer one) and index it. Runs in the background. */

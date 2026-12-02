@@ -58,6 +58,11 @@ function regionTag(p) {
   const m = /\(([^)]*(USA|Europe|Japan|World|Korea|Brazil|Australia|Germany|France|Spain|Italy)[^)]*)\)/i.exec(p);
   return m ? m[1] : null;
 }
+/** "Disc 2", "Disk 1 of 2 Side B"... from a file name, so discs of one game don't look like copies. */
+function discTag(p) {
+  const m = /\(((?:disc|disk|cd|side)\s*[0-9a-z]+[^)]*)\)/i.exec(p);
+  return m ? m[1] : null;
+}
 function timeAgo(ms) {
   const m = Math.round((Date.now() - ms) / 60000);
   if (m < 1) return 'just now';
@@ -2550,10 +2555,20 @@ function renderPatcherList() {
 // Game lists from ROM sites (downloaded once, kept on this PC), a search over
 // them, and the download queue. Downloads land in the games folder, sorted by system.
 
-const get = { state: null, q: '', system: '', source: '', rows: [], more: false, searching: false, searched: false, error: null };
+const GET_FILTER_DEFAULTS = { region: '', lang: '', collection: '', oneEach: true, hidePre: true, hideBad: true };
+const get = { state: null, q: '', system: '', source: '', rows: [], more: false, searching: false, searched: false, error: null, f: { ...GET_FILTER_DEFAULTS } };
+try { Object.assign(get.f, JSON.parse(localStorage.getItem('rc.getFilters') || '{}')); } catch { /* none saved */ }
 let getSearchTimer = null;
 
-const GET_STAGE = { download: 'Downloading the list', unpack: 'Unpacking', index: 'Sorting out the games for your systems' };
+const GET_STAGE = { download: 'Downloading the list', unpack: 'Unpacking', index: 'Sorting out the games for your systems', upgrade: 'Updating the list for the new filters' };
+const GET_REGIONS = [['usa', 'USA'], ['europe', 'Europe'], ['japan', 'Japan'], ['world', 'World only'], ['asia', 'Asia'], ['korea', 'Korea'], ['brazil', 'Brazil'], ['australia', 'Australia']];
+const GET_LANGS = [['en', 'English'], ['ja', 'Japanese'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['sv', 'Swedish'], ['zh', 'Chinese'], ['ko', 'Korean']];
+
+function setGetFilter(key, value) {
+  get.f[key] = value;
+  try { localStorage.setItem('rc.getFilters', JSON.stringify(get.f)); } catch { /* not saved */ }
+  getSearch();
+}
 
 function sourceLabel(id) {
   const s = get.state && get.state.sources.find((x) => x.id === id);
@@ -2575,7 +2590,7 @@ async function getSearch(append = false) {
   get.searching = true;
   renderGetResults();
   try {
-    const r = await rc.getSearch({ q, system: get.system, source: get.source, limit: 100, offset: append ? get.rows.length : 0 });
+    const r = await rc.getSearch({ q, system: get.system, source: get.source, ...get.f, limit: 100, offset: append ? get.rows.length : 0 });
     get.rows = append ? get.rows.concat(r.rows) : r.rows;
     get.more = r.more;
     get.error = null;
@@ -2672,16 +2687,38 @@ function getSearchCard() {
       lists.length > 1 ? h('select', { onchange: (e) => { get.source = e.target.value; getSearch(); } },
         h('option', { value: '' }, 'All lists'),
         lists.map((s) => h('option', { value: s.id, selected: s.id === get.source }, s.label))) : null),
+    getFiltersRow(),
     h('div', { id: 'get-results', style: 'margin-top:12px' }));
+}
+
+function getFiltersRow() {
+  const f = get.f;
+  const pick = (key, all, options, title) => h('select', { title, onchange: (e) => setGetFilter(key, e.target.value) },
+    h('option', { value: '' }, all),
+    options.map(([v, label]) => h('option', { value: v, selected: v === f[key] }, label)));
+  const tick = (key, label, title) => h('label', { class: 'get-tick', title },
+    h('input', { type: 'checkbox', checked: f[key], onchange: (e) => setGetFilter(key, e.target.checked) }), label);
+  const collections = (get.state.collections || []).map((c) => [c, c]);
+  const changed = Object.keys(GET_FILTER_DEFAULTS).some((k) => f[k] !== GET_FILTER_DEFAULTS[k]);
+  return h('div', { class: 'get-filters' },
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' },
+      pick('region', 'Any region', GET_REGIONS, 'Where the game was released. World releases show up under every region.'),
+      pick('lang', 'Any language', GET_LANGS, "The game's language. Fan translations count. Arcade games with short names (like sf2) have no language and are hidden by this."),
+      collections.length > 1 ? pick('collection', 'Any collection', collections, 'The set the file comes from. No-Intro (cartridges) and Redump (discs) are the most reliable.') : null),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:4px 16px;margin-top:8px' },
+      tick('oneEach', 'One per game', 'Hide duplicates: show only the best version of each game (your region first, then World, USA, Europe, Japan; newest revision; clean dumps from No-Intro or Redump). Each disc of a multi-disc game still shows.'),
+      tick('hideBad', 'Hide hacks & bad dumps', 'Hide hacks, bad or over dumps, cracks, trainers and pirate copies.'),
+      tick('hidePre', 'Hide betas & demos', 'Hide betas, prototypes, demos, samples, kiosk versions and BIOS files.'),
+      changed ? h('button', { class: 'btn small', style: 'margin-left:auto', onclick: () => { Object.assign(get.f, GET_FILTER_DEFAULTS); setGetFilter('region', ''); renderGet(); } }, 'Reset filters') : null));
 }
 
 function getResultRow(r) {
   const sys = get.state.systems.find((s) => s.key === r.system);
-  const meta = [regionTag(r.name), r.size ? fmtBytes(r.size) : null, r.collection || null, sourceLabel(r.source)].filter(Boolean).join(' · ');
+  const meta = [regionTag(r.name), r.size ? fmtBytes(r.size) : null, r.collection || null, sourceLabel(r.source), r.versions > 1 ? `best of ${r.versions} versions` : null].filter(Boolean).join(' · ');
   return h('div', { class: 'game' },
     h('div', { class: 'sys' }, sys ? sys.short : r.system),
     h('div', { style: 'min-width:0' },
-      h('div', { class: 'title', title: r.name }, gameTitle(r.name)),
+      h('div', { class: 'title', title: r.name }, gameTitle(r.name), discTag(r.name) ? h('span', { class: 'muted' }, ` · ${discTag(r.name)}`) : null),
       h('div', { class: 'meta', title: `${r.name}\n${r.folder || ''}` }, meta)),
     r.have ? h('span', { class: 'badge both', title: 'A file with this name is already in your games folder' }, 'You have it')
       : r.queued ? h('span', { class: 'badge theirs' }, 'Downloading') : h('span', {}),
@@ -2699,7 +2736,11 @@ function renderGetResults() {
   if (get.error) { mount(box, h('p', { class: 'warn-text' }, get.error)); return; }
   if (!get.q.trim() && !get.system) { mount(box, h('p', { class: 'muted small', style: 'margin:0' }, 'Type part of a game name, or pick a system to browse it.')); return; }
   if (get.searching && !get.rows.length) { mount(box, h('p', { class: 'muted small', style: 'margin:0' }, 'Searching…')); return; }
-  if (get.searched && !get.rows.length) { mount(box, h('p', { class: 'muted small', style: 'margin:0' }, 'No games found. Try fewer words, or another system.')); return; }
+  if (get.searched && !get.rows.length) {
+    const filtered = Object.keys(GET_FILTER_DEFAULTS).some((k) => get.f[k] !== GET_FILTER_DEFAULTS[k] && k !== 'oneEach');
+    mount(box, h('p', { class: 'muted small', style: 'margin:0' }, `No games found. Try fewer words, another system${filtered ? ', or fewer filters' : ''}.`));
+    return;
+  }
   const fresh = get.rows.filter((r) => !r.have && !r.queued);
   const total = fresh.reduce((n, r) => n + (r.size || 0), 0);
   mount(box,
@@ -2727,6 +2768,10 @@ function getDownloadsCard() {
   return h('div', { class: 'card', id: 'get-downloads' },
     h('div', { class: 'row', style: 'margin-bottom:10px' },
       h('h2', { style: 'margin:0;margin-right:auto' }, 'Downloads'),
+      h('label', { class: 'muted small', title: 'How many games download at the same time. The sites are free and run on donations, so a few at a time is kinder to them; each one also gets more of your connection.' },
+        'At once ',
+        h('select', { class: 'vc-select', style: 'width:auto', onchange: (e) => act(() => rc.getSetAtOnce(Number(e.target.value))) },
+          [1, 2, 3, 4].map((n) => h('option', { value: n, selected: n === (get.state.downloadsAtOnce || 2) }, String(n))))),
       running ? h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('pauseAll')) }, 'Pause all') : null,
       paused ? h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('resumeAll')) }, 'Resume all') : null,
       finished ? h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('clear')) }, 'Clear finished') : null),

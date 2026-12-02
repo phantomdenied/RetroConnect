@@ -54,6 +54,7 @@ function defaults() {
     updateFeedUrl: '', // public JSON announcing new versions (overrides the built-in one)
     receiveDir: '', // where files your buddy sends you go; empty = Downloads\RetroConnect
     videosDir: '', // folder of videos to share and watch together; empty = none
+    getDownloadsAtOnce: 2, // Get games: how many games download at the same time (1-4)
   };
 }
 
@@ -117,6 +118,8 @@ function normalize(raw = {}) {
   cfg.receiveDir = String(cfg.receiveDir || '').trim();
   cfg.videosDir = String(cfg.videosDir || '').trim();
   if (!THEMES.includes(cfg.theme)) cfg.theme = 'pixel';
+  const atOnce = Math.round(Number(cfg.getDownloadsAtOnce));
+  cfg.getDownloadsAtOnce = Number.isFinite(atOnce) ? Math.max(1, Math.min(4, atOnce)) : 2;
   return validate(cfg);
 }
 

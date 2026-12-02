@@ -112,7 +112,11 @@ mismatched files. Then RetroArch launches and connects for both of you.
   `%LOCALAPPDATA%\RetroConnect\catalogs`); **Check for newer lists** picks up new
   games. A game goes into the folder that already holds its system (e.g. your
   `SNES` folder), otherwise one named after it, so it shows up in Games and your
-  buddy can get it. Downloads queue up (two at a time), resume after a dropped
+  buddy can get it. Filter by region, language and collection, hide hacks, bad
+  dumps, betas and demos, and tick **One per game** to drop duplicates and keep
+  only the best version of each game (your region first, newest revision, clean
+  No-Intro/Redump dumps; each disc still shows). Downloads queue up (two at a
+  time by default; pick 1-4 with **At once**), resume after a dropped
   connection or a restart, never overwrite a file, and can be paused or cancelled.
   Some sites only serve files to web browsers; those downloads stop with **Open in
   browser** instead of saving a web page as the game. Only download games you own
