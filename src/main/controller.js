@@ -39,6 +39,8 @@ const netplayControl = require('./netplay-control');
 const { backupExisting } = require('./sync');
 const { SyncServer } = require('./server');
 const { HostClient, Syncer, SyncError, compare } = require('./sync');
+const { Catalogs, sourceInfo } = require('./catalog');
+const { RomDownloads } = require('./romdownloads');
 
 const POLL_MS = 4000;
 const MANIFEST_REFRESH_MS = 30000;
@@ -94,6 +96,7 @@ class Controller extends EventEmitter {
     downloadsDir = path.join(require('os').homedir(), 'Downloads'),
     trash = (p) => fs.promises.rm(p, { force: true }), // the app passes the Recycle Bin
     mpvExe = null, // the bundled video player, used to read a video's details
+    catalogDir = path.join(dataDir, 'catalogs'), // "Get games" lists (big: the app passes Local AppData)
   } = {}) {
     super();
     this.dataDir = dataDir;
@@ -167,6 +170,18 @@ class Controller extends EventEmitter {
     this.unpackHintsFile = path.join(dataDir, 'unpack-hints.json');
     this.unpackHints = transfer.readJson(this.unpackHintsFile, {}); // sha -> 'disc' | 'noext' | null
     this.unpackQueue = null;
+    // Get games: game lists from ROM sites, and the download queue.
+    const userAgent = `RetroConnect/${version}`;
+    this.catalogs = new Catalogs(catalogDir, { fetchImpl, userAgent });
+    this.romDownloads = new RomDownloads(path.join(dataDir, 'rom-downloads.json'), { fetchImpl, userAgent });
+    this.haveNames = null; // { at, names } file names in the ROM folder, for "You have it"
+    this.romDownloads.on('change', () => this.emit('getgames'));
+    this.romDownloads.on('finished', (it) => {
+      this.haveNames = null;
+      this.log(`Downloaded ${it.name}`);
+      this.emit('thumb'); // the game list reloads and shows it
+    });
+    this.romDownloads.on('failed', (it) => this.log(`${it.name}: ${it.error}`, 'warn'));
   }
 
   // ----- lifecycle -----------------------------------------------------------
@@ -177,10 +192,13 @@ class Controller extends EventEmitter {
     try { this.history = { favorites: [], plays: [], ...JSON.parse(require('fs').readFileSync(this.historyFile, 'utf8')) }; } catch { /* first run */ }
     await this.applyConfig();
     this.startPolling();
+    this.romDownloads.start();
     return this.state();
   }
 
   async dispose() {
+    await this.romDownloads.stop();
+    this.catalogs.close();
     clearTimeout(this.pollTimer);
     clearTimeout(this.watchTimer);
     this.watchTimer = null;
@@ -2038,6 +2056,154 @@ class Controller extends EventEmitter {
 
   progress(p) {
     this.emit('progress', p);
+  }
+
+  // ----- Get games -----------------------------------------------------------
+
+  romsDirOrThrow() {
+    if (!this.cfg.romsDir) throw new Error('Pick your games folder in Settings first');
+    return this.cfg.romsDir;
+  }
+
+  getGamesState() {
+    const romsDir = this.cfg.romsDir || '';
+    const shortOf = new Map(systems.SYSTEMS.map((s) => [s.key, s.short]));
+    return {
+      sources: this.catalogs.status(),
+      systems: this.catalogs.systemsAvailable()
+        .map((key) => ({ key, short: shortOf.get(key) || key, name: (systems.SYSTEMS.find((s) => s.key === key) || {}).thumbs || key }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      downloads: this.romDownloads.list().map((it) => ({
+        ...it,
+        where: romsDir && it.dest.startsWith(romsDir) ? path.relative(romsDir, it.dest) : it.dest,
+      })),
+      romsDir,
+    };
+  }
+
+  /** Download a site's game list (or a newer one) and index it. Runs in the background. */
+  async catalogInstall(id) {
+    const src = sourceInfo(id);
+    let last = 0;
+    const onChange = () => {
+      const now = Date.now();
+      if (now - last < 150) return;
+      last = now;
+      this.emit('getgames');
+      const job = this.catalogs.jobs.get(src.id);
+      if (!job) return;
+      if (job.stage === 'download' && job.total) this.progress({ label: `${src.label} game list`, done: job.done, total: job.total });
+      if (job.stage === 'index' && job.total) this.progress({ label: `Sorting ${src.label}'s games`, done: job.done, total: job.total, percent: true });
+    };
+    this.log(`Downloading ${src.label}'s game list`);
+    try {
+      const games = await this.catalogs.install(src.id, onChange);
+      this.progress({ label: `${src.label} game list`, done: 1, total: 1, percent: true });
+      this.log(`${src.label}: ${games.toLocaleString('en-US')} games for systems RetroConnect plays`);
+      return games;
+    } catch (err) {
+      this.log(`${src.label}'s game list: ${err.message}`, 'error');
+      throw err;
+    } finally {
+      this.emit('getgames');
+    }
+  }
+
+  async catalogRemove(id) {
+    await this.catalogs.remove(id);
+    this.emit('getgames');
+    return true;
+  }
+
+  /** Check every downloaded list for a newer version. Returns the ids that have one. */
+  async catalogCheckUpdates() {
+    const newer = [];
+    for (const s of this.catalogs.status().filter((x) => x.installed)) {
+      try { if (await this.catalogs.checkUpdate(s.id)) newer.push(s.id); } catch (err) { this.log(err.message, 'warn'); }
+    }
+    this.emit('getgames');
+    return newer;
+  }
+
+  /** Lower-case file names (with and without extension) in the ROM folder; refreshed every minute. */
+  async haveSet() {
+    if (this.haveNames && Date.now() - this.haveNames.at < 60e3) return this.haveNames.names;
+    const names = new Set();
+    try {
+      for (const r of (await this.library.manifest()).roms) {
+        const base = path.posix.basename(r.path).toLowerCase();
+        names.add(base);
+        names.add(base.replace(/\.[^.]+$/, ''));
+      }
+    } catch { /* no ROM folder yet */ }
+    this.haveNames = { at: Date.now(), names };
+    return names;
+  }
+
+  async catalogSearch(opts = {}) {
+    const { rows, more } = this.catalogs.search(opts);
+    const have = await this.haveSet();
+    const pending = new Set(this.romDownloads.list().filter((x) => ['queued', 'downloading', 'paused'].includes(x.status)).map((x) => `${x.source}:${x.gameId}`));
+    return {
+      more,
+      rows: rows.map((r) => {
+        const base = r.name.toLowerCase();
+        return {
+          ...r,
+          have: have.has(base) || have.has(base.replace(/\.[^.]+$/, '')),
+          queued: pending.has(`${r.source}:${r.id}`),
+        };
+      }),
+    };
+  }
+
+  /** The folder under the ROM folder for a system: an existing one that names it, else the site's folder name. */
+  systemFolder(romsDir, system, siteDir) {
+    try {
+      for (const e of fs.readdirSync(romsDir, { withFileTypes: true })) {
+        if (!e.isDirectory() || e.name.startsWith('.')) continue;
+        const hit = systems.systemFromFolders(`${e.name}/x`);
+        if (hit && hit.key === system) return e.name;
+      }
+    } catch { /* folder not made yet */ }
+    return transfer.safeNameParts(siteDir).join(' - ');
+  }
+
+  /** Queue games ([{ source, id }]) for download into the ROM folder. */
+  queueGames(list) {
+    const romsDir = this.romsDirOrThrow();
+    if (!Array.isArray(list) || !list.length) return 0;
+    const entries = [];
+    for (const { source, id } of list.slice(0, 500)) {
+      const g = this.catalogs.game(String(source), Number(id));
+      const nameParts = transfer.safeNameParts(g.name);
+      const dir = this.systemFolder(romsDir, g.system, g.dir);
+      entries.push({
+        source: g.source, gameId: g.id, name: g.name, url: g.url, size: g.size, system: g.system,
+        dest: path.join(romsDir, dir, nameParts.join(' - ')),
+      });
+    }
+    const added = this.romDownloads.add(entries);
+    if (added) this.log(`Downloading ${added === 1 ? entries[0].name : `${added} games`}`);
+    return added;
+  }
+
+  romDownloadAction(op, id) {
+    const dl = this.romDownloads;
+    if (op === 'pause') return dl.pause(String(id));
+    if (op === 'resume') return dl.resume(String(id));
+    if (op === 'cancel') return dl.cancel(String(id));
+    if (op === 'clear') { dl.clearFinished(); return true; }
+    if (op === 'pauseAll') { for (const it of dl.list()) dl.pause(it.id); return true; }
+    if (op === 'resumeAll') { for (const it of dl.list()) if (it.status === 'paused') dl.resume(it.id); return true; }
+    throw new Error(`Unknown download action: ${op}`);
+  }
+
+  /** Path of a finished download, to show in Explorer. */
+  romDownloadFile(id) {
+    const it = this.romDownloads.get(String(id));
+    if (!it || it.status !== 'done' || !fs.existsSync(it.dest)) throw new Error("That file isn't there any more");
+    return it.dest;
   }
 
   /**

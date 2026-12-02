@@ -219,6 +219,14 @@ function wireIpc() {
     return shell.openExternal(url);
   });
   handle('clipboard:write', (text) => clipboard.writeText(String(text)));
+  handle('get:state', () => controller.getGamesState());
+  handle('get:install', (id) => controller.catalogInstall(String(id)));
+  handle('get:remove', (id) => controller.catalogRemove(String(id)));
+  handle('get:checkUpdates', () => controller.catalogCheckUpdates());
+  handle('get:search', (opts) => controller.catalogSearch(opts || {}));
+  handle('get:queue', (list) => controller.queueGames(Array.isArray(list) ? list : []));
+  handle('get:action', (op, id) => controller.romDownloadAction(String(op), id == null ? null : String(id)));
+  handle('get:show', (id) => { shell.showItemInFolder(controller.romDownloadFile(String(id))); return true; });
 }
 
 function wireController() {
@@ -249,6 +257,11 @@ function wireController() {
       n.on('click', () => { if (win) { win.show(); win.focus(); } });
       n.show();
     }
+  });
+  let getTimer = null;
+  controller.on('getgames', () => {
+    if (getTimer) return; // download progress arrives often: at most 4 updates a second
+    getTimer = setTimeout(() => { getTimer = null; send('getgames', controller.getGamesState()); }, 250);
   });
   controller.on('watchApply', (x) => send('watchApply', x));
   controller.on('watchSync', (x) => send('watchSync', x));
@@ -312,6 +325,9 @@ app.whenReady().then(async () => {
     retroarchDir: process.env.LOCALAPPDATA && !process.env.RETROCONNECT_HOME
       ? path.join(process.env.LOCALAPPDATA, 'RetroConnect', 'RetroArch')
       : path.join(dataDir, 'RetroArch'),
+    catalogDir: process.env.LOCALAPPDATA && !process.env.RETROCONNECT_HOME
+      ? path.join(process.env.LOCALAPPDATA, 'RetroConnect', 'catalogs')
+      : path.join(dataDir, 'catalogs'),
   });
   player = new PlayerWindow({ getWin: () => win, send, controller, tmpDir: tmpDirFor(dataDir), dataDir, log: fileLog });
   wireIpc();

@@ -105,6 +105,18 @@ mismatched files. Then RetroArch launches and connects for both of you.
   A wrong ROM is refused; an IPS with no checksum anywhere asks before patching.
   SNES copier headers are removed when that's what makes it match. The result is
   saved as "Game [Patch name]" next to the original, which is never changed.
+- **Get games** page: search game lists from ROM sites (Myrient, LoLROMs,
+  MyAbandonware, PleasureDome) and download straight into your games folder.
+  Each list is downloaded once from the [Dpana Hub](https://github.com/crtgamers/dpanahub-rdm)
+  project and trimmed to the systems RetroConnect plays (kept in
+  `%LOCALAPPDATA%\RetroConnect\catalogs`); **Check for newer lists** picks up new
+  games. A game goes into the folder that already holds its system (e.g. your
+  `SNES` folder), otherwise one named after it, so it shows up in Games and your
+  buddy can get it. Downloads queue up (two at a time), resume after a dropped
+  connection or a restart, never overwrite a file, and can be paused or cancelled.
+  Some sites only serve files to web browsers; those downloads stop with **Open in
+  browser** instead of saving a web page as the game. Only download games you own
+  or are allowed to.
 
 ## Install (Windows)
 

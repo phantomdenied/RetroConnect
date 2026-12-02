@@ -165,10 +165,13 @@ function render() {
   $('#nav-videos').textContent = S.watch && (S.watch.invite || S.watch.together) ? 'Videos 👥' : 'Videos';
   // A video you watch alone pauses when you leave the page; watching together keeps going.
   if (view !== 'videos' && vid.current && !(S.watch && S.watch.active)) pauseVideo();
-  for (const v of ['games', 'friend', 'files', 'videos', 'patcher', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
+  const activeDls = get.state ? get.state.downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length : 0;
+  $('#nav-get').textContent = activeDls ? `Get games (${activeDls})` : 'Get games';
+  for (const v of ['games', 'friend', 'get', 'files', 'videos', 'patcher', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'games') renderGames();
   if (view === 'friend') renderFriend();
+  if (view === 'get') renderGet();
   if (view === 'files') renderFiles();
   if (view === 'videos') renderVideos();
   if (view === 'patcher') renderPatcher();
@@ -2542,6 +2545,265 @@ function renderPatcherList() {
   if (box && box.type === 'search') { const s = $('#view-patcher input[type=search]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
 }
 
+// ----- get games -------------------------------------------------------------
+//
+// Game lists from ROM sites (downloaded once, kept on this PC), a search over
+// them, and the download queue. Downloads land in the games folder, sorted by system.
+
+const get = { state: null, q: '', system: '', source: '', rows: [], more: false, searching: false, searched: false, error: null };
+let getSearchTimer = null;
+
+const GET_STAGE = { download: 'Downloading the list', unpack: 'Unpacking', index: 'Sorting out the games for your systems' };
+
+function sourceLabel(id) {
+  const s = get.state && get.state.sources.find((x) => x.id === id);
+  return s ? s.label : id;
+}
+
+function installedSources() {
+  return get.state ? get.state.sources.filter((s) => s.installed && !s.job) : [];
+}
+
+async function loadGetState() {
+  get.state = await rc.getState();
+  if (view === 'get') renderGet();
+}
+
+async function getSearch(append = false) {
+  const q = get.q.trim();
+  if (!q && !get.system) { Object.assign(get, { rows: [], more: false, searched: false, error: null }); renderGetResults(); return; }
+  get.searching = true;
+  renderGetResults();
+  try {
+    const r = await rc.getSearch({ q, system: get.system, source: get.source, limit: 100, offset: append ? get.rows.length : 0 });
+    get.rows = append ? get.rows.concat(r.rows) : r.rows;
+    get.more = r.more;
+    get.error = null;
+  } catch (err) {
+    get.error = err.message;
+  }
+  get.searching = false;
+  get.searched = true;
+  renderGetResults();
+}
+
+function queueGames(rows) {
+  return act(async () => {
+    const n = await rc.getQueue(rows.map((r) => ({ source: r.source, id: r.id })));
+    for (const r of rows) r.queued = true;
+    renderGetResults();
+    return n;
+  }, { success: (n) => (n ? `Downloading ${n === 1 ? gameTitle(rows[0].name) : `${n} games`}` : 'Already downloading') });
+}
+
+function getListsCard() {
+  const sources = get.state.sources;
+  return h('div', { class: 'card', id: 'get-lists' },
+    h('div', { class: 'row', style: 'margin-bottom:6px' },
+      h('h2', { style: 'margin:0;margin-right:auto' }, 'Game lists'),
+      installedSources().length ? h('button', {
+        class: 'btn small',
+        onclick: () => act(async () => { const n = await rc.getCheckUpdates(); await loadGetState(); return n; },
+          { success: (n) => (n.length ? `Newer list for ${n.map(sourceLabel).join(', ')}` : 'Your lists are up to date') }),
+      }, 'Check for newer lists') : null),
+    h('p', { class: 'muted small', style: 'margin-top:0' },
+      'Each list is downloaded once and kept on this PC, with only the games for systems RetroConnect plays. ',
+      'The lists come from the Dpana Hub project.'),
+    h('div', { class: 'games' }, sources.map((s) => {
+      let status;
+      if (s.job) {
+        const pct = s.job.total ? ` ${Math.floor((100 * s.job.done) / s.job.total)}%` : '';
+        status = h('span', {}, `${GET_STAGE[s.job.stage] || 'Working'}…${pct}`);
+      } else if (s.error) {
+        status = h('span', { class: 'warn-text' }, s.error);
+      } else if (s.installed) {
+        status = h('span', {}, `${s.games.toLocaleString('en-US')} games`,
+          s.builtAt ? ` · downloaded ${timeAgo(s.builtAt)}` : '',
+          s.updateAvailable ? h('span', { class: 'warn-text' }, ' · a newer list is out') : '');
+      } else {
+        status = h('span', {}, 'Not downloaded');
+      }
+      const buttons = [];
+      if (!s.job) {
+        if (!s.installed) {
+          buttons.push(h('button', { class: 'btn small primary', onclick: () => act(() => rc.getInstall(s.id)) }, 'Download list'));
+        } else {
+          buttons.push(h('button', {
+            class: `btn small ${s.updateAvailable ? 'primary' : ''}`, title: 'Download the list again (picks up new games)',
+            onclick: () => act(() => rc.getInstall(s.id)),
+          }, s.updateAvailable ? 'Update' : 'Re-download'));
+          buttons.push(h('button', {
+            class: 'btn small danger', title: "Delete this list from your PC (your games stay)",
+            onclick: () => act(async () => { await rc.getRemove(s.id); await loadGetState(); getSearch(); }),
+          }, 'Remove'));
+        }
+      }
+      return h('div', { class: 'game get-source' },
+        h('div', { class: 'sys' }, s.label.slice(0, 3).toUpperCase()),
+        h('div', { style: 'min-width:0' },
+          h('div', { class: 'title' }, s.label),
+          h('div', { class: 'meta', title: s.about }, s.about),
+          h('div', { class: 'meta' }, status)),
+        h('span', {}),
+        h('div', { class: 'actions' }, buttons));
+    })));
+}
+
+function getSearchCard() {
+  const lists = installedSources();
+  if (!lists.length) {
+    return h('div', { class: 'card', id: 'get-search' },
+      h('h2', {}, 'Find games'),
+      h('p', { class: 'muted', style: 'margin:0' }, get.state.sources.some((s) => s.job)
+        ? 'Searching starts as soon as the list is ready.'
+        : 'Download a game list (below) to start searching. Myrient has the most games; LoLROMs is a quick one to try first.'));
+  }
+  const onType = () => { clearTimeout(getSearchTimer); getSearchTimer = setTimeout(() => getSearch(), 300); };
+  return h('div', { class: 'card', id: 'get-search' },
+    h('h2', {}, 'Find games'),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' },
+      h('input', {
+        type: 'search', id: 'get-q', placeholder: 'Game name, e.g. zelda link past', value: get.q, style: 'flex:1;min-width:220px',
+        oninput: (e) => { get.q = e.target.value; onType(); },
+      }),
+      h('select', { onchange: (e) => { get.system = e.target.value; getSearch(); } },
+        h('option', { value: '' }, 'All systems'),
+        get.state.systems.map((s) => h('option', { value: s.key, selected: s.key === get.system }, s.name))),
+      lists.length > 1 ? h('select', { onchange: (e) => { get.source = e.target.value; getSearch(); } },
+        h('option', { value: '' }, 'All lists'),
+        lists.map((s) => h('option', { value: s.id, selected: s.id === get.source }, s.label))) : null),
+    h('div', { id: 'get-results', style: 'margin-top:12px' }));
+}
+
+function getResultRow(r) {
+  const sys = get.state.systems.find((s) => s.key === r.system);
+  const meta = [regionTag(r.name), r.size ? fmtBytes(r.size) : null, r.collection || null, sourceLabel(r.source)].filter(Boolean).join(' · ');
+  return h('div', { class: 'game' },
+    h('div', { class: 'sys' }, sys ? sys.short : r.system),
+    h('div', { style: 'min-width:0' },
+      h('div', { class: 'title', title: r.name }, gameTitle(r.name)),
+      h('div', { class: 'meta', title: `${r.name}\n${r.folder || ''}` }, meta)),
+    r.have ? h('span', { class: 'badge both', title: 'A file with this name is already in your games folder' }, 'You have it')
+      : r.queued ? h('span', { class: 'badge theirs' }, 'Downloading') : h('span', {}),
+    h('div', { class: 'actions' },
+      h('button', {
+        class: 'btn small primary', disabled: r.queued,
+        title: r.have ? 'Download it again (saved next to yours, not over it)' : `Download into your games folder${sys ? ` (${sys.name})` : ''}`,
+        onclick: () => queueGames([r]),
+      }, 'Get')));
+}
+
+function renderGetResults() {
+  const box = $('#get-results');
+  if (!box) return;
+  if (get.error) { mount(box, h('p', { class: 'warn-text' }, get.error)); return; }
+  if (!get.q.trim() && !get.system) { mount(box, h('p', { class: 'muted small', style: 'margin:0' }, 'Type part of a game name, or pick a system to browse it.')); return; }
+  if (get.searching && !get.rows.length) { mount(box, h('p', { class: 'muted small', style: 'margin:0' }, 'Searching…')); return; }
+  if (get.searched && !get.rows.length) { mount(box, h('p', { class: 'muted small', style: 'margin:0' }, 'No games found. Try fewer words, or another system.')); return; }
+  const fresh = get.rows.filter((r) => !r.have && !r.queued);
+  const total = fresh.reduce((n, r) => n + (r.size || 0), 0);
+  mount(box,
+    h('div', { class: 'row', style: 'margin-bottom:8px' },
+      h('span', { class: 'muted small', style: 'margin-right:auto' }, `${get.rows.length}${get.more ? '+' : ''} ${get.rows.length === 1 && !get.more ? 'game' : 'games'}`),
+      fresh.length > 1 ? h('button', {
+        class: 'btn small',
+        onclick: () => { if (confirm(`Download ${fresh.length} games (${fmtBytes(total)})?`)) queueGames(fresh); },
+      }, `Get all ${fresh.length} shown (${fmtBytes(total)})`) : null),
+    h('div', { class: 'games' }, get.rows.map(getResultRow)),
+    get.more ? h('button', { class: 'btn', style: 'margin-top:10px', disabled: get.searching, onclick: () => getSearch(true) }, get.searching ? 'Loading…' : 'Show more') : null);
+}
+
+const DL_TEXT = { queued: 'Waiting', downloading: 'Downloading', paused: 'Paused', done: 'Done', failed: 'Failed' };
+const DL_BADGE = { queued: 'mine', downloading: 'theirs', paused: 'mine', done: 'both', failed: 'different' };
+
+function getDownloadsCard() {
+  const list = get.state.downloads;
+  if (!list.length) return h('div', { id: 'get-downloads' });
+  const order = { downloading: 0, queued: 1, paused: 2, failed: 3, done: 4 };
+  const sorted = list.slice().sort((a, b) => order[a.status] - order[b.status] || (b.finishedAt || b.addedAt) - (a.finishedAt || a.addedAt));
+  const running = list.some((d) => d.status === 'downloading' || d.status === 'queued');
+  const paused = list.some((d) => d.status === 'paused');
+  const finished = list.some((d) => d.status === 'done' || d.status === 'failed');
+  return h('div', { class: 'card', id: 'get-downloads' },
+    h('div', { class: 'row', style: 'margin-bottom:10px' },
+      h('h2', { style: 'margin:0;margin-right:auto' }, 'Downloads'),
+      running ? h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('pauseAll')) }, 'Pause all') : null,
+      paused ? h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('resumeAll')) }, 'Resume all') : null,
+      finished ? h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('clear')) }, 'Clear finished') : null),
+    h('div', { class: 'games' }, sorted.map((d) => {
+      const pct = d.size ? Math.min(100, (100 * d.done) / d.size) : 0;
+      const sys = get.state.systems.find((s) => s.key === d.system);
+      const bits = [d.where];
+      if (d.status === 'downloading' || d.status === 'paused') bits.push(d.size ? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done));
+      else if (d.size) bits.push(fmtBytes(d.size));
+      const buttons = [];
+      if (d.status === 'downloading' || d.status === 'queued') buttons.push(h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('pause', d.id)) }, 'Pause'));
+      if (d.status === 'paused') buttons.push(h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('resume', d.id)) }, 'Resume'));
+      if (d.status === 'failed') buttons.push(h('button', { class: 'btn small primary', onclick: () => act(() => rc.getAction('resume', d.id)) }, 'Retry'));
+      if (d.status === 'failed' && /^https:\/\//.test(d.url)) {
+        buttons.push(h('button', { class: 'btn small', title: 'Open the download in your web browser', onclick: () => act(() => rc.openUrl(d.url)) }, 'Open in browser'));
+      }
+      if (d.status === 'done') buttons.push(h('button', { class: 'btn small', onclick: () => act(() => rc.getShow(d.id)) }, 'Show in folder'));
+      if (d.status !== 'done') buttons.push(h('button', { class: 'btn small danger', title: 'Stop and delete the partial download', onclick: () => act(() => rc.getAction('cancel', d.id)) }, 'Cancel'));
+      return h('div', { class: 'game' },
+        h('div', { class: 'sys' }, sys ? sys.short : d.system),
+        h('div', { style: 'min-width:0' },
+          h('div', { class: 'title', title: d.name }, gameTitle(d.name)),
+          h('div', { class: 'meta', title: d.error || d.where }, d.status === 'failed' && d.error ? h('span', { class: 'warn-text' }, d.error) : bits.join(' · ')),
+          d.status === 'downloading' || d.status === 'paused'
+            ? h('div', { class: 'dl-bar' }, h('div', { class: 'dl-fill', style: `width:${pct.toFixed(1)}%` })) : null),
+        h('span', { class: `badge ${DL_BADGE[d.status]}` }, d.status === 'downloading' && d.size ? `${pct.toFixed(0)}%` : DL_TEXT[d.status]),
+        h('div', { class: 'actions' }, buttons));
+    })));
+}
+
+function renderGet() {
+  const root = $('#view-get');
+  if (!get.state) {
+    mount(root, h('div', { class: 'view-head' }, h('h1', {}, 'Get games')), h('p', { class: 'muted' }, 'Loading…'));
+    loadGetState().catch((err) => toast(err.message, 'error'));
+    return;
+  }
+  const typing = document.activeElement && document.activeElement.id === 'get-q';
+  mount(root,
+    h('div', { class: 'view-head' }, h('h1', {}, 'Get games')),
+    h('p', { class: 'muted', style: 'margin-top:-6px' },
+      'Search game lists from ROM sites and download straight into your games folder',
+      get.state.romsDir ? h('span', { class: 'mono' }, ` (${get.state.romsDir})`) : '',
+      `, sorted by system, so they show up in Games and ${buddyName()} can get them too. `,
+      'Only download games you own or are allowed to.'),
+    getDownloadsCard(),
+    getSearchCard(),
+    getListsCard());
+  renderGetResults();
+  if (typing) { const s = $('#get-q'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+}
+
+/** Live updates (download progress, list status) without disturbing the search box. */
+function onGetGames(s) {
+  const hadLists = installedSources().map((x) => x.id).join();
+  get.state = s;
+  const activeDls = s.downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length;
+  $('#nav-get').textContent = activeDls ? `Get games (${activeDls})` : 'Get games';
+  // Search results follow the queue ("Downloading" goes away when one fails or is cancelled).
+  const pending = new Set(s.downloads.filter((d) => ['queued', 'downloading', 'paused'].includes(d.status)).map((d) => `${d.source}:${d.gameId}`));
+  const doneNow = new Set(s.downloads.filter((d) => d.status === 'done').map((d) => `${d.source}:${d.gameId}`));
+  let resultsChanged = false;
+  for (const r of get.rows) {
+    const key = `${r.source}:${r.id}`;
+    const queued = pending.has(key);
+    const have = r.have || doneNow.has(key);
+    if (queued !== r.queued || have !== r.have) { r.queued = queued; r.have = have; resultsChanged = true; }
+  }
+  if (view !== 'get') return;
+  if (installedSources().map((x) => x.id).join() !== hadLists) { renderGet(); return; }
+  for (const [id, make] of [['get-downloads', getDownloadsCard], ['get-lists', getListsCard]]) {
+    const old = document.getElementById(id);
+    if (old) old.replaceWith(make());
+  }
+  if (resultsChanged) renderGetResults();
+}
+
 // ----- data loading ----------------------------------------------------------
 
 async function loadLibrary(refreshBuddy = false) {
@@ -2591,6 +2853,7 @@ async function boot() {
   rc.onProgress(showProgress);
   rc.onInvite((s) => toast(`${s.host_nickname} is hosting ${gameTitle(s.rom.path)}. Click Join!`));
   rc.onThumbs(() => loadLibrary().catch(() => {}));
+  rc.onGetGames(onGetGames);
   rc.onSuggestion((sug) => toast(`${sug.from} wants to play ${gameTitle(sug.rom.path)}`));
   rc.onFiles((info) => toast(`${info.from} wants to send you ${info.count === 1 ? info.names[0] : `${info.count} files`}. See the Files page.`));
   // Always keep an eye on connected controllers (cheap), so Host/Join use the right setup.
@@ -2601,6 +2864,7 @@ async function boot() {
   S = await rc.state();
   render();
   if (S.server.error) addLog({ message: S.server.error, level: 'error', at: Date.now() });
+  rc.getState().then(onGetGames).catch(() => {}); // downloads carried over from last time show in the nav
   await loadLibrary().catch((err) => toast(err.message, 'error'));
 }
 
