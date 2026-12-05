@@ -282,6 +282,7 @@ function wireIpc() {
   handle('get:setAtOnce', (n) => controller.setDownloadsAtOnce(Number(n)));
   handle('get:show', (id) => { shell.showItemInFolder(controller.romDownloadFile(String(id))); return true; });
   handle('get:browse', (opts) => controller.browseGame(opts || {}));
+  handle('get:1g1r:download', (identifier) => controller.download1g1rSet(String(identifier)));
 }
 
 function wireController() {

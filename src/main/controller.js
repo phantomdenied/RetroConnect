@@ -41,6 +41,7 @@ const { SyncServer } = require('./server');
 const { HostClient, Syncer, SyncError, compare } = require('./sync');
 const { Catalogs, sourceInfo } = require('./catalog');
 const { RomDownloads } = require('./romdownloads');
+const archiveOrg = require('./archive-org');
 
 const POLL_MS = 4000;
 const MANIFEST_REFRESH_MS = 30000;
@@ -2193,10 +2194,11 @@ class Controller extends EventEmitter {
   getGamesState() {
     const romsDir = this.cfg.romsDir || '';
     const shortOf = new Map(systems.SYSTEMS.map((s) => [s.key, s.short]));
+    const nameOf = new Map(systems.SYSTEMS.map((s) => [s.key, s.thumbs]));
     return {
       sources: this.catalogs.status(),
       systems: this.catalogs.systemsAvailable()
-        .map((key) => ({ key, short: shortOf.get(key) || key, name: (systems.SYSTEMS.find((s) => s.key === key) || {}).thumbs || key }))
+        .map((key) => ({ key, short: shortOf.get(key) || key, name: nameOf.get(key) || key }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       downloads: this.romDownloads.list().map((it) => ({
         ...it,
@@ -2205,6 +2207,11 @@ class Controller extends EventEmitter {
       romsDir,
       collections: this.catalogs.collections(),
       downloadsAtOnce: this.cfg.getDownloadsAtOnce,
+      ia1g1r: archiveOrg.IA_1G1R.map((s) => ({
+        key: s.key, identifier: s.identifier,
+        short: shortOf.get(s.key) || s.key,
+        name: nameOf.get(s.key) || s.key,
+      })),
     };
   }
 
@@ -2273,6 +2280,37 @@ class Controller extends EventEmitter {
     }
     this.emit('getgames');
     return newer;
+  }
+
+  /** Download a 1G1R ROM set from Internet Archive. Fetches the file list, then queues every game. */
+  async download1g1rSet(identifier) {
+    const set = archiveOrg.BY_ID.get(identifier);
+    if (!set) throw new Error('Unknown 1G1R set');
+    const romsDir = this.romsDirOrThrow();
+    const sys = systems.SYSTEMS.find((s) => s.key === set.key);
+    const label = sys ? sys.short : set.key.toUpperCase();
+
+    this.log(`Fetching ${label} 1G1R file list from Internet Archive…`);
+    const files = await archiveOrg.listFiles(identifier);
+    if (!files.length) throw new Error('No game files found in this collection');
+
+    const dirName = sys ? sys.thumbs : set.key;
+    const sysFolder = this.systemFolder(romsDir, set.key, dirName);
+    const entries = files.map((f) => ({
+      source: '1g1r',
+      gameId: null,
+      name: path.basename(f.name),
+      url: f.url,
+      size: f.size,
+      system: set.key,
+      dest: path.join(romsDir, sysFolder, ...transfer.safeNameParts(path.basename(f.name))),
+    }));
+
+    const added = this.romDownloads.add(entries);
+    if (added) this.log(`Queued ${added} games from the ${label} 1G1R set`);
+    this.emit('getgames');
+    const totalSize = files.reduce((n, f) => n + f.size, 0);
+    return { added, total: files.length, size: totalSize };
   }
 
   /** Lower-case file names (with and without extension) in the ROM folder; refreshed every minute. */

@@ -2577,7 +2577,7 @@ function renderPatcherList() {
 // them, and the download queue. Downloads land in the games folder, sorted by system.
 
 const GET_FILTER_DEFAULTS = { region: '', lang: '', collection: '', oneEach: true, hidePre: true, hideBad: true };
-const get = { state: null, q: '', system: '', source: '', rows: [], more: false, searching: false, searched: false, error: null, f: { ...GET_FILTER_DEFAULTS } };
+const get = { state: null, q: '', system: '', source: '', rows: [], more: false, searching: false, searched: false, error: null, f: { ...GET_FILTER_DEFAULTS }, iaFetching: null };
 try { Object.assign(get.f, JSON.parse(localStorage.getItem('rc.getFilters') || '{}')); } catch { /* none saved */ }
 let getSearchTimer = null;
 
@@ -2823,6 +2823,50 @@ function getDownloadsCard() {
     })));
 }
 
+function download1g1r(identifier) {
+  get.iaFetching = identifier;
+  renderGet();
+  act(async () => {
+    try {
+      return await rc.download1g1rSet(identifier);
+    } finally {
+      get.iaFetching = null;
+      renderGet();
+    }
+  }, {
+    success: (r) => r.added ? `Downloading ${r.added} games (${fmtBytes(r.size)})` : 'All games are already downloading',
+  });
+}
+
+function get1g1rCard() {
+  const sets = get.state.ia1g1r;
+  if (!sets || !sets.length) return h('div', { id: 'get-1g1r' });
+  return h('div', { class: 'card', id: 'get-1g1r' },
+    h('h2', { style: 'margin:0 0 6px' }, '1G1R ROM sets'),
+    h('p', { class: 'muted small', style: 'margin-top:0' },
+      'Complete "1 Game 1 ROM" sets from Internet Archive — one clean ROM per game, the best version for your region. ',
+      'Only download games you own or are allowed to.'),
+    h('div', { class: 'games' }, sets.map((s) => {
+      const busy = get.iaFetching === s.identifier;
+      return h('div', { class: 'game get-source' },
+        h('div', { class: 'sys' }, s.short),
+        h('div', { style: 'min-width:0' },
+          h('div', { class: 'title' }, s.name),
+          h('div', { class: 'meta' }, busy ? 'Fetching file list from Internet Archive…' : 'Full 1G1R set from archive.org')),
+        h('span', {}),
+        h('div', { class: 'actions' },
+          h('button', {
+            class: 'btn small primary',
+            disabled: busy || Boolean(S.busy) || Boolean(S.hosting) || Boolean(S.playing),
+            onclick: () => download1g1r(s.identifier),
+          }, busy ? 'Fetching…' : 'Download set'),
+          h('button', {
+            class: 'btn small',
+            onclick: () => rc.openUrl(`https://archive.org/details/${encodeURIComponent(s.identifier)}`),
+          }, 'Browse')));
+    })));
+}
+
 function renderGet() {
   const root = $('#view-get');
   if (!get.state) {
@@ -2840,6 +2884,7 @@ function renderGet() {
       'Only download games you own or are allowed to.'),
     getDownloadsCard(),
     getSearchCard(),
+    get1g1rCard(),
     getListsCard());
   renderGetResults();
   if (typing) { const s = $('#get-q'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
@@ -2863,7 +2908,7 @@ function onGetGames(s) {
   }
   if (view !== 'get') return;
   if (installedSources().map((x) => x.id).join() !== hadLists) { renderGet(); return; }
-  for (const [id, make] of [['get-downloads', getDownloadsCard], ['get-lists', getListsCard]]) {
+  for (const [id, make] of [['get-downloads', getDownloadsCard], ['get-1g1r', get1g1rCard], ['get-lists', getListsCard]]) {
     const old = document.getElementById(id);
     if (old) old.replaceWith(make());
   }

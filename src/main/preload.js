@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('rc', {
   getAction: (op, id) => call('get:action', op, id),
   getShow: (id) => call('get:show', id),
   getBrowse: (opts) => call('get:browse', opts),
+  download1g1rSet: (id) => call('get:1g1r:download', id),
   getSetAtOnce: (n) => call('get:setAtOnce', n),
   onGetGames: on('getgames'),
   onState: on('state'),
