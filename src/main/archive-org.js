@@ -32,13 +32,17 @@ const IA_1G1R = [
 const BY_KEY = new Map(IA_1G1R.map((s) => [s.key, s]));
 const BY_ID = new Map(IA_1G1R.map((s) => [s.identifier, s]));
 
-const SKIP_EXT = new Set(['.xml', '.torrent', '.sqlite', '.txt', '.nfo', '.jpg', '.jpeg', '.png', '.gif', '.htm', '.html', '.css', '.js', '.json', '.md']);
+const SKIP_EXT = new Set(['.xml', '.torrent', '.sqlite', '.txt', '.nfo', '.jpg', '.jpeg', '.png', '.gif', '.htm', '.html', '.css', '.js', '.json', '.md', '.dat', '.csv', '.log', '.bak']);
+const SKIP_NAME = new Set(['md5sums', 'sha256sums', 'sha1sums', 'checksums', 'filelist', 'readme', 'license']);
 
 function isGameFile(f) {
   if (!f || !f.name) return false;
   if (f.source !== 'original') return false;
   if (f.name.startsWith('__') || f.name.startsWith('_meta') || f.name.startsWith('_files') || f.name.startsWith('_reviews')) return false;
-  const ext = path.extname(f.name).toLowerCase();
+  const base = path.basename(f.name);
+  const ext = path.extname(base).toLowerCase();
+  if (!ext) return false;
+  if (SKIP_NAME.has(base.toLowerCase())) return false;
   return !SKIP_EXT.has(ext);
 }
 
