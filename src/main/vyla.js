@@ -73,6 +73,13 @@ class VylaManager extends EventEmitter {
       const cfg = JSON.parse(fs.readFileSync(path.join(this.vylaDir, 'config', 'env.json'), 'utf8'));
       this.tmdbKey = (cfg.frontend && cfg.frontend.TMDB_API_KEY) || (cfg.discord && cfg.discord.tmdbApiKey) || null;
     } catch {}
+    if (!this.tmdbKey) {
+      try {
+        const local = JSON.parse(fs.readFileSync(path.join(this.dataDir, 'streaming.json'), 'utf8'));
+        this.tmdbKey = local.tmdbKey || null;
+      } catch {}
+    }
+    if (!this.tmdbKey) this.tmdbKey = process.env.TMDB_API_KEY || null;
   }
 
   installed() {
