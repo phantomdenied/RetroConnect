@@ -2727,7 +2727,12 @@ function getResultRow(r) {
         class: 'btn small primary', disabled: r.queued,
         title: r.have ? 'Download it again (saved next to yours, not over it)' : `Download into your games folder${sys ? ` (${sys.name})` : ''}`,
         onclick: () => queueGames([r]),
-      }, 'Get')));
+      }, 'Get'),
+      h('button', {
+        class: 'btn small',
+        title: `Open the site's page for this game in a RetroConnect window. Whatever you download there is saved into your games folder${sys ? ` (${sys.name})` : ''}, and the window closes when it's done.`,
+        onclick: () => act(() => rc.getBrowse({ source: r.source, id: r.id })),
+      }, 'Site')));
 }
 
 function renderGetResults() {
@@ -2786,7 +2791,7 @@ function getDownloadsCard() {
       if (d.status === 'paused') buttons.push(h('button', { class: 'btn small', onclick: () => act(() => rc.getAction('resume', d.id)) }, 'Resume'));
       if (d.status === 'failed') buttons.push(h('button', { class: 'btn small primary', onclick: () => act(() => rc.getAction('resume', d.id)) }, 'Retry'));
       if (d.status === 'failed' && /^https:\/\//.test(d.url)) {
-        buttons.push(h('button', { class: 'btn small', title: 'Open the download in your web browser', onclick: () => act(() => rc.openUrl(d.url)) }, 'Open in browser'));
+        buttons.push(h('button', { class: 'btn small', title: "Open the site's page for this game in a RetroConnect window. What you download there is saved into the same folder, and the window closes when it's done.", onclick: () => act(() => rc.getBrowse({ download: d.id })) }, 'Open in browser'));
       }
       if (d.status === 'done') buttons.push(h('button', { class: 'btn small', onclick: () => act(() => rc.getShow(d.id)) }, 'Show in folder'));
       if (d.status !== 'done') buttons.push(h('button', { class: 'btn small danger', title: 'Stop and delete the partial download', onclick: () => act(() => rc.getAction('cancel', d.id)) }, 'Cancel'));

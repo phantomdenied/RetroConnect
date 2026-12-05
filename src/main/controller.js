@@ -2216,6 +2216,35 @@ class Controller extends EventEmitter {
     return added;
   }
 
+  /**
+   * Open a game's page in the in-app site window (main.js listens for 'browse').
+   * Either { source, id } (a search result) or { download } (an entry in Downloads).
+   * The window shows the folder the game is in, with the game highlighted, and
+   * saves whatever is downloaded there into that system's folder.
+   */
+  browseGame({ source, id, download } = {}) {
+    const romsDir = this.romsDirOrThrow();
+    let url;
+    let folder;
+    let name;
+    let system;
+    if (download != null) {
+      const it = this.romDownloads.get(String(download));
+      if (!it) throw new Error("That download isn't in the list any more");
+      ({ url, name, system } = it);
+      folder = path.dirname(it.dest);
+    } else {
+      const g = this.catalogs.game(String(source), Number(id));
+      ({ url, name, system } = g);
+      folder = path.join(romsDir, this.systemFolder(romsDir, g.system, g.dir));
+    }
+    if (!/^https:\/\//i.test(String(url))) throw new Error('That game has no web page to open');
+    const page = new URL('.', url).href; // the folder listing the game is in
+    const find = String(name).replace(/\.[a-z0-9]{1,5}$/i, '');
+    this.emit('browse', { url: page, folder, find, system });
+    return true;
+  }
+
   romDownloadAction(op, id) {
     const dl = this.romDownloads;
     if (op === 'pause') return dl.pause(String(id));

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'">
+<title>Now downloading</title>
+<style>
+  /* Shown in the site window in place of the site while its download runs. */
+  @font-face { font-family: "Press Start 2P"; src: url("fonts/press-start-2p.woff2") format("woff2"); }
+  @font-face { font-family: "VT323"; src: url("fonts/vt323.woff2") format("woff2"); }
+  :root { --bg: #14152e; --panel: #1b1c3d; --text: #fff; --muted: #aab0e0; --accent: #ffcf3a; --ok: #59d98e; --edge: #000; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text); font-family: "VT323", ui-monospace, monospace; font-size: 24px;
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .card { width: min(720px, 100%); background: var(--panel); border: 4px solid #fff; box-shadow: 8px 8px 0 var(--edge); padding: 28px 32px; }
+  h1 { font-family: "Press Start 2P", monospace; font-size: 18px; color: var(--accent); margin: 0 0 22px; letter-spacing: 1px; }
+  h1 .dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .item + .item { margin-top: 22px; }
+  .name { overflow-wrap: anywhere; line-height: 1.1; }
+  .bar { height: 26px; border: 3px solid #fff; background: #0c0d22; margin: 10px 0 6px; }
+  .fill { height: 100%; width: 0; background: repeating-linear-gradient(90deg, var(--accent) 0 14px, #f5b800 14px 18px); transition: width .25s; }
+  .bar.unknown .fill { width: 100%; opacity: .45; }
+  .item.done .fill { background: var(--ok); }
+  .meta { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); }
+  .pct { font-family: "Press Start 2P", monospace; font-size: 13px; color: var(--text); }
+  .where { margin-top: 22px; color: var(--muted); font-size: 20px; overflow-wrap: anywhere; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Now downloading<span class="dots"></span></h1>
+  <div id="list"><div class="item"><div class="name">Starting…</div><div class="bar unknown"><div class="fill"></div></div></div></div>
+  <div class="where" id="where"></div>
+  <div class="where">This window closes by itself when it's done. <a id="back" href="#" hidden>Back to the site</a></div>
+</div>
+<script>
+  'use strict';
+  // The site window fills this in with update(); nothing here talks to the app.
+  const params = new URLSearchParams(location.search);
+  const back = params.get('back');
+  if (back && /^https?:\/\//i.test(back)) { const a = document.getElementById('back'); a.href = back; a.hidden = false; }
+
+  function fmt(n) {
+    if (!(n > 0)) return '0 B';
+    const u = ['B', 'KB', 'MB', 'GB']; let i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return `${n.toFixed(i && n < 10 ? 1 : 0)} ${u[i]}`;
+  }
+
+  /** items: [{ name, done, size, finished }], folder: where they're saved. */
+  window.update = function update(items, folder) {
+    const list = document.getElementById('list');
+    list.textContent = '';
+    for (const it of items) {
+      const pct = it.size > 0 ? Math.min(100, Math.floor((100 * it.done) / it.size)) : null;
+      const row = document.createElement('div'); row.className = `item${it.finished ? ' done' : ''}`;
+      const name = document.createElement('div'); name.className = 'name'; name.textContent = it.name;
+      const bar = document.createElement('div'); bar.className = `bar${pct == null && !it.finished ? ' unknown' : ''}`;
+      const fill = document.createElement('div'); fill.className = 'fill'; fill.style.width = `${it.finished ? 100 : pct || 0}%`;
+      bar.append(fill);
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const size = document.createElement('span'); size.textContent = it.size > 0 ? `${fmt(it.done)} of ${fmt(it.size)}` : fmt(it.done);
+      const p = document.createElement('span'); p.className = 'pct'; p.textContent = it.finished ? 'Done!' : pct == null ? '' : `Progress ${pct}/100`;
+      meta.append(size, p);
+      row.append(name, bar, meta);
+      list.append(row);
+    }
+    document.getElementById('where').textContent = folder ? `Saving to ${folder}` : '';
+    const first = items.find((x) => !x.finished) || items[0];
+    if (first && first.size > 0) document.title = `${Math.floor((100 * first.done) / first.size)}% — ${first.name}`;
+  };
+</script>
+</body>
+</html>

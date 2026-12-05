@@ -118,9 +118,12 @@ mismatched files. Then RetroArch launches and connects for both of you.
   No-Intro/Redump dumps; each disc still shows). Downloads queue up (two at a
   time by default; pick 1-4 with **At once**), resume after a dropped
   connection or a restart, never overwrite a file, and can be paused or cancelled.
-  Some sites only serve files to web browsers; those downloads stop with **Open in
-  browser** instead of saving a web page as the game. Only download games you own
-  or are allowed to.
+  **Site** (on a result) and **Open in browser** (on a failed download) open the
+  site's page for the game in a RetroConnect window, with the game highlighted;
+  whatever you download there is saved into the same system folder, shows in
+  Downloads, and the window closes when it's done. Links into LoLROMs folders that
+  moved since the list was made are corrected. Only download games you own or are
+  allowed to.
 
 ## Install (Windows)
 

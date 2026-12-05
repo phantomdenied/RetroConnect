@@ -26,6 +26,9 @@ class RomDownloads extends EventEmitter {
     this.concurrency = concurrency;
     this.items = [];
     this.active = new Map(); // id -> AbortController
+    // Downloads the in-app site window is running (Electron does the transfer):
+    // id -> { pause(), resume(), canResume(), cancel() }
+    this.external = new Map();
     this.saveTimer = null;
     this.changeTimer = null;
     this.stopped = false;
@@ -57,7 +60,78 @@ class RomDownloads extends EventEmitter {
   async stop() {
     this.stopped = true;
     for (const [id, ctl] of this.active) { ctl.abort(); const it = this.get(id); if (it) it.status = 'queued'; }
+    // The site window's downloads end with the app; next time they carry on here.
+    for (const id of this.external.keys()) { const it = this.get(id); if (it && it.status === 'downloading') it.status = 'queued'; }
+    this.external.clear();
     this.saveNow();
+  }
+
+  /**
+   * A download the in-app site window started. Electron writes it to
+   * "<dest>.part" (savePath()); report progress with browserProgress() and the
+   * end with browserFinished() / browserFailed(). Returns the new entry's id.
+   */
+  addBrowserDownload({ name, url, system = null, dest, size = 0 }, ctl) {
+    const id = crypto.randomBytes(6).toString('hex');
+    this.items.push({
+      id, source: 'browser', gameId: null, name, url, size: Number(size) || 0, system, dest,
+      status: 'downloading', done: 0, error: null, addedAt: Date.now(), finishedAt: null, via: 'browser',
+    });
+    this.external.set(id, ctl);
+    this.changed(true);
+    return id;
+  }
+
+  /** Where a download from the site window is written until it's complete. */
+  static savePath(dest) { return `${dest}.part`; }
+
+  browserProgress(id, done, size) {
+    const it = this.get(id);
+    if (!it || !this.external.has(id)) return;
+    it.done = Number(done) || 0;
+    if (size > 0) { it.size = Number(size); it.exactSize = true; }
+    if (it.status === 'queued') it.status = 'downloading';
+    this.changed();
+  }
+
+  async browserFinished(id) {
+    if (!this.external.has(id)) return; // cancelled, or the app took it over
+    const it = this.get(id);
+    this.external.delete(id);
+    if (!it) return;
+    try {
+      const part = RomDownloads.savePath(it.dest);
+      const got = (await fsp.stat(part)).size;
+      it.dest = await freeName(it.dest);
+      await fsp.rename(part, it.dest);
+      it.done = got;
+      it.size = got;
+      it.exactSize = true;
+      it.status = 'done';
+      it.error = null;
+      it.finishedAt = Date.now();
+      this.emit('finished', { ...it });
+    } catch (err) {
+      it.status = 'failed';
+      it.error = `Couldn't save the download: ${err.message}`;
+      it.finishedAt = Date.now();
+      this.emit('failed', { ...it });
+    }
+    this.trimFinished();
+    this.changed(true);
+  }
+
+  browserFailed(id, message) {
+    if (!this.external.has(id)) return; // cancelled from Downloads, or the app took it over
+    const it = this.get(id);
+    this.external.delete(id);
+    if (!it || it.status === 'done') return;
+    it.status = 'failed';
+    it.error = message;
+    it.finishedAt = Date.now();
+    this.emit('failed', { ...it });
+    this.trimFinished();
+    this.changed(true);
   }
 
   get(id) { return this.items.find((x) => x.id === id) || null; }
@@ -98,6 +172,8 @@ class RomDownloads extends EventEmitter {
     it.status = 'paused';
     const ctl = this.active.get(id);
     if (ctl) ctl.abort();
+    const ext = this.external.get(id);
+    if (ext) ext.pause();
     this.changed(true);
     return true;
   }
@@ -105,6 +181,15 @@ class RomDownloads extends EventEmitter {
   resume(id) {
     const it = this.get(id);
     if (!it || !['paused', 'failed'].includes(it.status)) return false;
+    const ext = this.external.get(id);
+    if (ext && it.status === 'paused' && ext.canResume()) {
+      ext.resume();
+      it.status = 'downloading';
+      this.changed(true);
+      return true;
+    }
+    // Otherwise the app carries on itself from what's saved (HTTP Range on the .part file).
+    if (ext) { this.external.delete(id); ext.cancel({ keepFile: true }); }
     it.status = 'queued';
     it.error = null;
     this.changed(true);
@@ -119,6 +204,8 @@ class RomDownloads extends EventEmitter {
     const ctl = this.active.get(id);
     this.items = this.items.filter((x) => x !== it);
     if (ctl) ctl.abort();
+    const ext = this.external.get(id);
+    if (ext) { this.external.delete(id); ext.cancel({ keepFile: false }); }
     if (it.status !== 'done') await fsp.rm(`${it.dest}.part`, { force: true }).catch(() => {});
     this.changed(true);
     return true;

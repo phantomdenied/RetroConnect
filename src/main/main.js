@@ -14,10 +14,12 @@ const path = require('path');
 const { Controller } = require('./controller');
 const config = require('./config');
 const { PlayerWindow, tmpDirFor } = require('./player-window');
+const { SiteBrowser } = require('./site-browser');
 
 let win = null;
 let controller = null;
 let player = null; // the mpv video player, drawn inside the window
+let siteBrowser = null; // the Get games site window, made when first needed
 let logFile = null;
 
 /** Append to <data>/logs/main.log (kept under ~1 MB) so problems can be looked into afterwards. */
@@ -71,7 +73,10 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    win = null;
+    if (siteBrowser) siteBrowser.close(); // so the app can quit
+  });
 }
 
 /** Wrap handlers so errors reach the UI as clean messages. */
@@ -228,6 +233,7 @@ function wireIpc() {
   handle('get:action', (op, id) => controller.romDownloadAction(String(op), id == null ? null : String(id)));
   handle('get:setAtOnce', (n) => controller.setDownloadsAtOnce(Number(n)));
   handle('get:show', (id) => { shell.showItemInFolder(controller.romDownloadFile(String(id))); return true; });
+  handle('get:browse', (opts) => controller.browseGame(opts || {}));
 }
 
 function wireController() {
@@ -235,6 +241,10 @@ function wireController() {
   controller.on('log', (entry) => send('log', entry));
   controller.on('openUrl', (url) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
+  });
+  controller.on('browse', (opts) => {
+    if (!siteBrowser) siteBrowser = new SiteBrowser({ romDownloads: controller.romDownloads, log: (t, level) => controller.log(t, level) });
+    siteBrowser.open(opts);
   });
   let lastProgress = 0;
   controller.on('progress', (p) => {
