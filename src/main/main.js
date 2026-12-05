@@ -103,7 +103,11 @@ function handle(channel, fn) {
 
 function wireIpc() {
   handle('state', () => controller.state());
-  handle('settings:save', (partial) => controller.saveSettings(partial));
+  handle('settings:save', async (partial) => {
+    const r = await controller.saveSettings(partial);
+    vyla.setKey(controller.cfg.tmdbApiKey);
+    return r;
+  });
   handle('settings:newSecret', () => config.generateSecret());
   handle('net:publicIp', (opts) => controller.publicAddress(opts || {}));
   handle('library', (opts) => controller.getLibrary(opts || {}));
@@ -391,6 +395,7 @@ app.whenReady().then(async () => {
   controller.on('log', (e) => fileLog(`${e.level || 'info'}: ${e.message}`));
   presence = new DiscordPresence({ version: app.getVersion(), log: (m) => controller.log(m) });
   await controller.init();
+  vyla.setKey(controller.cfg.tmdbApiKey);
   {
     const st = controller.state();
     presence.setEnabled(st.config.discordPresence !== false);

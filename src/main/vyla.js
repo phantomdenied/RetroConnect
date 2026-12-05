@@ -82,6 +82,10 @@ class VylaManager extends EventEmitter {
     if (!this.tmdbKey) this.tmdbKey = process.env.TMDB_API_KEY || null;
   }
 
+  setKey(key) {
+    if (key && typeof key === 'string' && key.trim()) this.tmdbKey = key.trim();
+  }
+
   installed() {
     return fs.existsSync(path.join(this.vylaDir, 'player', 'server.js'));
   }
