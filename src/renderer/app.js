@@ -1101,6 +1101,9 @@ function renderSettings() {
               onclick: (e) => { e.preventDefault(); act(async () => { const r = await rc.retryBoxArt(); await loadLibrary(); return r; },
                 { success: (r) => (r.count ? `Looking for covers for ${r.count} game${r.count === 1 ? '' : 's'} again. They appear as they're found.` : 'Looking for missing covers again.') }); } },
               'Look for missing covers again'))),
+        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: d.discordPresence !== false, onchange: bind('discordPresence') }),
+          h('div', {}, h('div', {}, h('b', {}, 'Show what I\'m playing on Discord')),
+            h('div', { class: 'muted small' }, 'Your Discord profile shows the game you\'re playing, who you\'re playing with, or the video you\'re watching together. Needs the Discord app open on this PC.'))),
         h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: d.shareSaves, onchange: bind('shareSaves') }),
           h('div', {}, h('div', {}, h('b', {}, 'Share game saves')),
             h('div', { class: 'muted small' }, `When you host, RetroConnect grabs ${buddyName()}'s save for that game if it's newer, so co-op progress carries over. Yours is kept as a backup.`))),
@@ -2671,7 +2674,7 @@ function getSearchCard() {
       h('h2', {}, 'Find games'),
       h('p', { class: 'muted', style: 'margin:0' }, get.state.sources.some((s) => s.job)
         ? 'Searching starts as soon as the list is ready.'
-        : 'Download a game list (below) to start searching. Myrient has the most games; LoLROMs is a quick one to try first.'));
+        : 'Download a game list (below) to start searching. LoLROMs has the most consoles and is a quick one to try first.'));
   }
   const onType = () => { clearTimeout(getSearchTimer); getSearchTimer = setTimeout(() => getSearch(), 300); };
   return h('div', { class: 'card', id: 'get-search' },
@@ -2725,14 +2728,9 @@ function getResultRow(r) {
     h('div', { class: 'actions' },
       h('button', {
         class: 'btn small primary', disabled: r.queued,
-        title: r.have ? 'Download it again (saved next to yours, not over it)' : `Download into your games folder${sys ? ` (${sys.name})` : ''}`,
-        onclick: () => queueGames([r]),
-      }, 'Get'),
-      h('button', {
-        class: 'btn small',
-        title: `Open the site's page for this game in a RetroConnect window. Whatever you download there is saved into your games folder${sys ? ` (${sys.name})` : ''}, and the window closes when it's done.`,
-        onclick: () => act(() => rc.getBrowse({ source: r.source, id: r.id })),
-      }, 'Site')));
+        title: `${r.have ? 'Download it again (saved next to yours, not over it)' : `Download into your games folder${sys ? ` (${sys.name})` : ''}`}. A window shows the progress and closes when it's done.`,
+        onclick: () => act(() => rc.getBrowse({ source: r.source, id: r.id, get: true })),
+      }, 'Get')));
 }
 
 function renderGetResults() {

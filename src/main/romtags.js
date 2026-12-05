@@ -50,6 +50,8 @@ const FLAG = {
 
 const PRERELEASE_RE = /\b(beta|proto|prototype|demo|demo-[a-z]+|sample|sampler|previews?|pre-production|alpha|kiosk|debug|trial|taikenban)\b/i;
 const BAD_PAREN_RE = /^(hack|pirate|bad dump|overdump|cracked|trained)\b/i;
+// Fan hacks named anywhere in a tag: "[Color hack by marc_max v2.1]", "(SA-1 Hack)".
+const HACK_RE = /\bhack(ed)?\b/i;
 // TOSEC / GoodTools [flags]: [b] bad, [h] hack, [t] trainer, [cr] crack, [f] fix, [o] overdump, [p] pirate, [m] modified.
 const BAD_BRACKET_RE = /^(b|h|t|cr|f|o|p|m)(\d+[a-z]?|\s.*|\+.*|[a-z]{1,2})?$/i;
 const TRANSLATION_RE = /^t[+-]\s?[a-z]{2,}/i;
@@ -98,13 +100,13 @@ function parseName(fileName) {
         continue;
       }
       if (/^a\d*$/i.test(t)) { flags |= FLAG.ALT; continue; }
-      if (BAD_BRACKET_RE.test(t) || BAD_PAREN_RE.test(t)) { flags |= FLAG.BAD; continue; }
+      if (BAD_BRACKET_RE.test(t) || BAD_PAREN_RE.test(t) || HACK_RE.test(t)) { flags |= FLAG.BAD; continue; }
       if (PRERELEASE_RE.test(t)) { flags |= FLAG.PRERELEASE; continue; }
       continue;
     }
     if (DISC_RE.test(t)) { disc.push(t.toLowerCase().replace(/\s+/g, ' ')); continue; }
     if (PRERELEASE_RE.test(t)) { flags |= FLAG.PRERELEASE; continue; }
-    if (BAD_PAREN_RE.test(t)) { flags |= FLAG.BAD; continue; }
+    if (BAD_PAREN_RE.test(t) || HACK_RE.test(t)) { flags |= FLAG.BAD; continue; }
     if (/^(rev\s*([0-9]+|[a-z])\b|v\s?\d)/i.test(t)) { rev = Math.max(rev, revisionOf(t)); continue; }
     // A list of regions and/or languages: "USA, Europe", "En,Fr,De", "US", "en-de", "EU-US".
     const parts = t.split(/\s*[,+]\s*|-(?=[A-Za-z]{2}\b)/).map((p) => p.trim()).filter(Boolean);

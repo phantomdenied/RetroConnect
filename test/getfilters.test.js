@@ -27,6 +27,9 @@ test('file name tags: region, language, version, flags and per-game key', () => 
   assert.deepEqual([tosec.regions, tosec.langs, tosec.rev, tosec.verified], [['europe', 'usa'], ['en', 'de'], 1.1, true]);
   assert.equal(p('Mario (1988-11)(Nintendo)(US)[b].zip').flags & romtags.FLAG.BAD, romtags.FLAG.BAD);
   assert.equal(p('BS Mario (USA) [Hack by Someone v1].zip').flags & romtags.FLAG.BAD, romtags.FLAG.BAD);
+  assert.equal(p('Dr. Mario (World) (Rev 1) [Color hack by marc_max v2.1].7z').flags & romtags.FLAG.BAD, romtags.FLAG.BAD);
+  assert.equal(p('Super Mario World (USA) (SA-1 Hack).zip').flags & romtags.FLAG.BAD, romtags.FLAG.BAD);
+  assert.equal(p('Hacker (USA).zip').flags & romtags.FLAG.BAD, 0);
   assert.equal(p('Sonic (World) (Beta 2).zip').flags, romtags.FLAG.PRERELEASE);
   assert.equal(p('Final Fantasy VII (USA) (Interactive Sampler CD).zip').flags, romtags.FLAG.PRERELEASE);
   assert.equal(p('Alphabet Demolition (USA).zip').flags, 0, 'a word in the title is not a tag');
@@ -77,8 +80,8 @@ function makeSourceDb(dbFile) {
 async function installedCatalogs() {
   const dir = tmpdir();
   makeSourceDb(path.join(dir, 'src.db'));
-  await catalog.buildIndex(path.join(dir, 'src.db'), path.join(dir, 'myrient.games.db'));
-  fs.writeFileSync(path.join(dir, 'catalogs.json'), JSON.stringify({ myrient: { games: 16, version: catalog.INDEX_VERSION } }));
+  await catalog.buildIndex(path.join(dir, 'src.db'), path.join(dir, 'lolroms.games.db'));
+  fs.writeFileSync(path.join(dir, 'catalogs.json'), JSON.stringify({ lolroms: { games: 16, version: catalog.INDEX_VERSION } }));
   return new catalog.Catalogs(dir);
 }
 
@@ -127,23 +130,23 @@ test('one per game keeps the best version, region first, discs apart', async () 
 test('a list from 0.8.0 is updated for the filters without downloading it again', async () => {
   const dir = tmpdir();
   makeSourceDb(path.join(dir, 'src.db'));
-  const file = path.join(dir, 'myrient.games.db');
+  const file = path.join(dir, 'lolroms.games.db');
   await catalog.buildIndex(path.join(dir, 'src.db'), file);
   // Make it look like a version 1 index: no filter columns.
   const db = new DatabaseSync(file);
   db.exec(`CREATE TABLE old AS SELECT id, system, name, lname, size, modified, url, dir, collection, folder FROM games;
     DROP TABLE games; ALTER TABLE old RENAME TO games; UPDATE meta SET value = '1' WHERE key = 'version'; DELETE FROM meta WHERE key = 'collections';`);
   db.close();
-  fs.writeFileSync(path.join(dir, 'catalogs.json'), JSON.stringify({ myrient: { games: 16 } }));
+  fs.writeFileSync(path.join(dir, 'catalogs.json'), JSON.stringify({ lolroms: { games: 16 } }));
   const c = new catalog.Catalogs(dir);
   try {
-    assert.equal(c.needsUpgrade('myrient'), true);
+    assert.equal(c.needsUpgrade('lolroms'), true);
     assert.deepEqual(c.searchable(), [], 'not searched until updated');
     const stages = [];
-    await c.upgradeAll(() => { const j = c.jobs.get('myrient'); if (j) stages.push(j.stage); });
+    await c.upgradeAll(() => { const j = c.jobs.get('lolroms'); if (j) stages.push(j.stage); });
     assert.ok(stages.includes('upgrade'));
-    assert.equal(c.needsUpgrade('myrient'), false);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'catalogs.json'), 'utf8')).myrient.version, catalog.INDEX_VERSION);
+    assert.equal(c.needsUpgrade('lolroms'), false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'catalogs.json'), 'utf8')).lolroms.version, catalog.INDEX_VERSION);
     assert.deepEqual(names(c.search({ q: 'mario', oneEach: true })), ['Super Mario World (USA).zip']);
     assert.ok(c.collections().includes('TOSEC'));
   } finally { c.close(); }
@@ -155,4 +158,17 @@ test('downloads at once is 1-4, default 2', () => {
   assert.equal(config.normalize({ getDownloadsAtOnce: 9 }).getDownloadsAtOnce, 4);
   assert.equal(config.normalize({ getDownloadsAtOnce: 0 }).getDownloadsAtOnce, 1);
   assert.equal(config.normalize({ getDownloadsAtOnce: 'x' }).getDownloadsAtOnce, 2);
+});
+
+test("Myrient's list is deleted (the site closed) and it isn't offered any more", () => {
+  const dir = tmpdir();
+  fs.writeFileSync(path.join(dir, 'myrient.games.db'), 'old list');
+  fs.writeFileSync(path.join(dir, 'catalogs.json'), JSON.stringify({ myrient: { games: 9 }, lolroms: { games: 1 } }));
+  const c = new catalog.Catalogs(dir);
+  assert.deepEqual(c.retired, ['myrient']);
+  assert.ok(!fs.existsSync(path.join(dir, 'myrient.games.db')));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'catalogs.json'), 'utf8'));
+  assert.deepEqual(Object.keys(meta), ['lolroms']);
+  assert.ok(!c.status().some((s) => s.id === 'myrient'));
+  assert.deepEqual(new catalog.Catalogs(dir).retired, [], 'only once');
 });

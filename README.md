@@ -62,6 +62,9 @@ mismatched files. Then RetroArch launches and connects for both of you.
   my library** on, so your app can fetch from theirs.
 - **Open Discord**: save your group's Discord invite or channel link once
   (Connect page) and both of you get a button for it.
+- **Discord status**: while the Discord app is open, your profile shows the
+  game you're playing (solo, hosting or joining, and with whom) or the video
+  you're watching together. Turn it off in Settings.
 - **RetroArch setup** page: one button installs RetroArch, the cores for the
   systems you tick, and controller-friendly settings (below).
 - **One-paste invite**: one code pairs your buddy, installs Tailscale and connects them.
@@ -105,8 +108,8 @@ mismatched files. Then RetroArch launches and connects for both of you.
   A wrong ROM is refused; an IPS with no checksum anywhere asks before patching.
   SNES copier headers are removed when that's what makes it match. The result is
   saved as "Game [Patch name]" next to the original, which is never changed.
-- **Get games** page: search game lists from ROM sites (Myrient, LoLROMs,
-  MyAbandonware, PleasureDome) and download straight into your games folder.
+- **Get games** page: search game lists from ROM sites (LoLROMs,
+  MyAbandonware, PleasureDome; Myrient closed in March 2026 and was removed) and download straight into your games folder.
   Each list is downloaded once from the [Dpana Hub](https://github.com/crtgamers/dpanahub-rdm)
   project and trimmed to the systems RetroConnect plays (kept in
   `%LOCALAPPDATA%\RetroConnect\catalogs`); **Check for newer lists** picks up new
@@ -118,10 +121,11 @@ mismatched files. Then RetroArch launches and connects for both of you.
   No-Intro/Redump dumps; each disc still shows). Downloads queue up (two at a
   time by default; pick 1-4 with **At once**), resume after a dropped
   connection or a restart, never overwrite a file, and can be paused or cancelled.
-  **Site** (on a result) and **Open in browser** (on a failed download) open the
-  site's page for the game in a RetroConnect window, with the game highlighted;
-  whatever you download there is saved into the same system folder, shows in
-  Downloads, and the window closes when it's done. Links into LoLROMs folders that
+  **Get** opens a small RetroConnect window that downloads the game with a
+  progress bar and closes when it's done (if the site has moved the file, the
+  window shows the site's page with the game highlighted instead). **Open in
+  browser** on a failed download shows that page too; whatever you download there
+  is saved into the same system folder and shows in Downloads. Links into LoLROMs folders that
   moved since the list was made are corrected. Only download games you own or are
   allowed to.
 

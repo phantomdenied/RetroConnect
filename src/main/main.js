@@ -15,11 +15,13 @@ const { Controller } = require('./controller');
 const config = require('./config');
 const { PlayerWindow, tmpDirFor } = require('./player-window');
 const { SiteBrowser } = require('./site-browser');
+const { DiscordPresence } = require('./discord-presence');
 
 let win = null;
 let controller = null;
 let player = null; // the mpv video player, drawn inside the window
 let siteBrowser = null; // the Get games site window, made when first needed
+let presence = null; // Discord "Playing ..." status
 let logFile = null;
 
 /** Append to <data>/logs/main.log (kept under ~1 MB) so problems can be looked into afterwards. */
@@ -237,15 +239,22 @@ function wireIpc() {
 }
 
 function wireController() {
-  controller.on('state', (s) => send('state', s));
+  controller.on('state', (s) => {
+    send('state', s);
+    if (!presence) return;
+    presence.setEnabled(s.config.discordPresence !== false);
+    presence.update(s);
+  });
   controller.on('log', (entry) => send('log', entry));
   controller.on('openUrl', (url) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
   });
-  controller.on('browse', (opts) => {
+  const sites = () => {
     if (!siteBrowser) siteBrowser = new SiteBrowser({ romDownloads: controller.romDownloads, log: (t, level) => controller.log(t, level) });
-    siteBrowser.open(opts);
-  });
+    return siteBrowser;
+  };
+  controller.on('browse', (opts) => sites().open(opts));
+  controller.on('getGame', (opts) => sites().get(opts));
   let lastProgress = 0;
   controller.on('progress', (p) => {
     const now = Date.now();
@@ -345,9 +354,12 @@ app.whenReady().then(async () => {
   player.wire(handle);
   wireController();
   controller.on('log', (e) => fileLog(`${e.level || 'info'}: ${e.message}`));
+  presence = new DiscordPresence({ version: app.getVersion(), log: (m) => controller.log(m) });
   await controller.init();
   {
     const st = controller.state();
+    presence.setEnabled(st.config.discordPresence !== false);
+    presence.update(st);
     fileLog(`ready config=${controller.configFile} roms=${st.config.romsDir} key=${fingerprint(st.config.sharedSecret)}` +
       ` server=${st.server.running ? `port ${st.server.port}` : `off (${st.server.error || 'not needed'})`}`);
   }
@@ -368,6 +380,7 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', async () => {
   if (player) player.dispose();
+  if (presence) presence.shutdown();
   if (controller) await controller.dispose();
   app.quit();
 });

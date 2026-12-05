@@ -32,6 +32,9 @@ class SiteBrowser {
     this.running = new Set(); // download ids still going
     this.shown = new Map(); // id -> { name, done, size, finished } on the progress page
     this.onProgressPage = false;
+    this.pending = new Map(); // url Get asked for -> its target, until the download starts
+    this.starting = new Set(); // urls Get asked for that haven't started yet
+    this.closeTimer = null;
   }
 
   setupSession() {
@@ -48,18 +51,40 @@ class SiteBrowser {
    * Show `url` and save downloads into `folder`. `find` (a game's name) is
    * highlighted on the page so it's easy to spot in a long folder listing.
    */
-  open({ url, folder, find = '', system = null }) {
+  open({ url, folder, find = '', system = null, source = null, gameId = null }) {
     if (!/^https?:\/\//i.test(String(url))) throw new Error('Only web links can be opened');
     if (!folder) throw new Error('No folder to save into');
-    this.target = { folder, find: String(find || ''), system };
+    this.target = { folder, find: String(find || ''), system, source, gameId, page: url };
     this.findPending = this.target.find || null;
     this.onProgressPage = false;
     const win = this.window();
     win.loadURL(url).catch(() => { /* the page shows its own error */ });
+    this.front(win);
+    this.updateTitle();
+  }
+
+  /**
+   * Download one game straight away: the window opens on the "Now downloading"
+   * page. If the site answers with a web page instead of the file (it moved),
+   * the window shows the site's folder page (`page`) with the game highlighted.
+   */
+  get({ url, page, folder, find = '', system = null, source = null, gameId = null }) {
+    if (!/^https?:\/\//i.test(String(url))) throw new Error('Only web links can be opened');
+    if (!folder) throw new Error('No folder to save into');
+    const target = { folder, find: String(find || ''), system, source, gameId, page };
+    this.target = target;
+    this.pending.set(url, target);
+    const win = this.window();
+    this.starting.add(url);
+    this.showProgressPage();
+    win.webContents.downloadURL(url);
+    this.front(win);
+  }
+
+  front(win) {
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    this.updateTitle();
   }
 
   window() {
@@ -125,8 +150,20 @@ class SiteBrowser {
 
   /** A download started in the window: save it in the target folder and show it in Downloads. */
   onDownload(item) {
-    const target = this.target;
+    const first = (item.getURLChain && item.getURLChain()[0]) || item.getURL();
+    const target = this.pending.get(first) || this.target;
+    this.pending.delete(first);
+    const fromGet = this.starting.delete(first);
     if (!target) { item.cancel(); return; }
+    clearTimeout(this.closeTimer);
+    // Get asked for the file but the site answered with a page: the file has
+    // moved. Show the site's folder with the game highlighted instead.
+    if (fromGet && /^text\/html/i.test(item.getMimeType() || '')) {
+      item.cancel();
+      this.log(`${target.find || 'That game'} isn't at its old address on the site; showing the site so you can pick it`, 'warn');
+      if (!this.running.size && target.page) this.open({ ...target, url: target.page });
+      return;
+    }
     let name = 'download';
     try { name = transfer.safeNameParts(path.basename(String(item.getFilename() || '').replace(/\\/g, '/')))[0] || name; } catch { /* odd name: keep "download" */ }
     const dest = path.join(target.folder, name);
@@ -137,16 +174,18 @@ class SiteBrowser {
     }
     item.setSavePath(RomDownloads.savePath(dest));
     const dl = this.romDownloads;
-    const id = dl.addBrowserDownload({ name, url: item.getURL(), system: target.system, dest, size: item.getTotalBytes() }, {
+    const id = dl.addBrowserDownload({
+      name, url: item.getURL(), system: target.system, dest, size: item.getTotalBytes(), source: target.source, gameId: target.gameId,
+    }, {
       pause: () => { if (!item.isPaused()) item.pause(); },
       resume: () => item.resume(),
       canResume: () => item.canResume(),
       cancel: () => item.cancel(),
     });
-    this.log(`Downloading ${name} (from the site window) into ${target.folder}`);
+    this.log(`Downloading ${name} into ${target.folder}`);
     this.running.add(id);
     this.shown.set(id, { name, done: 0, size: item.getTotalBytes(), finished: false });
-    this.showProgressPage();
+    this.showProgressPage(target);
     item.on('updated', (_e, state) => {
       if (state !== 'progressing' || item.isPaused()) return;
       dl.browserProgress(id, item.getReceivedBytes(), item.getTotalBytes());
@@ -159,14 +198,22 @@ class SiteBrowser {
       else dl.browserFailed(id, 'The download stopped. Press Retry to carry on from where it stopped.');
       this.running.delete(id);
       const shown = this.shown.get(id);
-      if (state === 'completed' && shown) { shown.finished = true; shown.done = shown.size = item.getReceivedBytes(); }
+      if (state === 'completed' && shown) { shown.finished = true; shown.done = item.getReceivedBytes(); shown.size = shown.done; }
       else this.shown.delete(id);
       this.pushProgress();
-      if (this.running.size) return;
-      this.shown.clear();
-      // The game is in its folder: the window has done its job.
-      if (state === 'completed') this.close();
-      else if (this.win && !this.win.isDestroyed() && this.win.webContents.getURL().startsWith('file:')) this.backToSite();
+      if (this.running.size || this.starting.size) return;
+      if (state === 'completed') {
+        // The game is in its folder: show "Done!" for a moment, then close.
+        clearTimeout(this.closeTimer);
+        this.closeTimer = setTimeout(() => {
+          if (this.running.size || this.starting.size) return;
+          this.shown.clear();
+          this.close();
+        }, 1500);
+      } else {
+        this.shown.clear();
+        if (this.win && !this.win.isDestroyed() && this.win.webContents.getURL().startsWith('file:')) this.backToSite(target);
+      }
     });
   }
 
@@ -174,19 +221,19 @@ class SiteBrowser {
    * Swap the site for RetroConnect's own "Now downloading" page while
    * downloads run (the download carries on; it belongs to the session, not the page).
    */
-  showProgressPage() {
+  showProgressPage(target = this.target) {
     if (!this.win || this.win.isDestroyed()) return;
     const wc = this.win.webContents;
     const here = wc.getURL();
-    if (!here.startsWith('file:')) { // on the site (also after "Back to the site")
-      if (/^https?:\/\//i.test(here)) this.siteUrl = here;
-      this.onProgressPage = true;
-      this.findPending = null;
-      const page = path.join(__dirname, '..', 'renderer', 'site-download.html');
-      wc.loadFile(page, { query: this.siteUrl ? { back: this.siteUrl } : {} })
-        .then(() => this.pushProgress())
-        .catch(() => {});
-    } else this.pushProgress();
+    if (here.startsWith('file:')) { this.pushProgress(); return; }
+    // On the site (or a new window): "Back to the site" returns here, or to the game's folder page.
+    this.siteUrl = /^https?:\/\//i.test(here) ? here : (target && target.page) || this.siteUrl;
+    this.onProgressPage = true;
+    this.findPending = null;
+    const page = path.join(__dirname, '..', 'renderer', 'site-download.html');
+    wc.loadFile(page, { query: this.siteUrl ? { back: this.siteUrl } : {} })
+      .then(() => this.pushProgress())
+      .catch(() => {});
   }
 
   pushProgress() {
@@ -194,19 +241,21 @@ class SiteBrowser {
     const items = [...this.shown.values()];
     const total = items.reduce((t, x) => t + (x.size > 0 ? x.size : 0), 0);
     const done = items.reduce((t, x) => t + (x.done || 0), 0);
-    this.win.setProgressBar(items.length && total ? Math.min(1, done / total) : items.length ? 2 : -1); // 2: busy, -1: none
+    this.win.setProgressBar(items.length && total ? Math.min(1, done / total) : items.length || this.starting.size ? 2 : -1); // 2: busy, -1: none
     const wc = this.win.webContents;
-    if (!wc.getURL().startsWith('file:')) return; // still loading the page, or the user went back to the site
+    if (!items.length || !wc.getURL().startsWith('file:')) return; // nothing yet ("Starting..."), still loading, or back on the site
     const folder = this.target ? this.target.folder : '';
     wc.executeJavaScript(`window.update && window.update(${JSON.stringify(items)}, ${JSON.stringify(folder)})`).catch(() => {});
   }
 
-  backToSite() {
+  backToSite(target = this.target) {
     this.onProgressPage = false;
-    if (this.win && !this.win.isDestroyed() && this.siteUrl) this.win.webContents.loadURL(this.siteUrl).catch(() => {});
+    const url = this.siteUrl || (target && target.page);
+    if (this.win && !this.win.isDestroyed() && url) this.win.webContents.loadURL(url).catch(() => {});
   }
 
   close() {
+    clearTimeout(this.closeTimer);
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
   }

@@ -71,10 +71,10 @@ class RomDownloads extends EventEmitter {
    * "<dest>.part" (savePath()); report progress with browserProgress() and the
    * end with browserFinished() / browserFailed(). Returns the new entry's id.
    */
-  addBrowserDownload({ name, url, system = null, dest, size = 0 }, ctl) {
+  addBrowserDownload({ name, url, system = null, dest, size = 0, source = null, gameId = null }, ctl) {
     const id = crypto.randomBytes(6).toString('hex');
     this.items.push({
-      id, source: 'browser', gameId: null, name, url, size: Number(size) || 0, system, dest,
+      id, source: source || 'browser', gameId: gameId == null ? null : gameId, name, url, size: Number(size) || 0, system, dest,
       status: 'downloading', done: 0, error: null, addedAt: Date.now(), finishedAt: null, via: 'browser',
     });
     this.external.set(id, ctl);

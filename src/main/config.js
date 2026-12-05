@@ -51,6 +51,7 @@ function defaults() {
     theme: 'pixel', // 'pixel' (8-bit platformer), 'space' (space shooter) or 'synthwave'
     retroEffects: true, // animated background (scrolling world / neon grid, CRT lines); off = still
     discordUrl: '', // invite or channel link for the Discord you both hang out in
+    discordPresence: true, // show what you're playing on your Discord profile (needs the Discord app running)
     updateFeedUrl: '', // public JSON announcing new versions (overrides the built-in one)
     receiveDir: '', // where files your buddy sends you go; empty = Downloads\RetroConnect
     videosDir: '', // folder of videos to share and watch together; empty = none

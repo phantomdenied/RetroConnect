@@ -5,7 +5,7 @@
 // which publishes one SQLite database per site, packed as .7z. Each database is a
 // tree of folders and files ("elements") with a direct download URL per file.
 //
-// A full list is big (Myrient: ~2.9 million files, 890 MB unpacked), so after
+// A full list can be big (Myrient's had ~2.9 million files, 890 MB unpacked), so after
 // downloading one we keep only the games for systems RetroConnect can play, in a
 // small index of our own (<source>.games.db), and delete the rest. The system is
 // worked out from folder names exactly like the game list does (systems.js), and
@@ -26,14 +26,16 @@ const REPO = 'https://github.com/crtgamers/dpanahub-rdm';
 const RAW = `${REPO}/raw/main/resources`;
 
 const SOURCES = [
-  { id: 'myrient', label: 'Myrient', file: 'myrient_data.7z', about: 'No-Intro, Redump, TOSEC and arcade sets. The biggest list (about 85 MB to download).' },
   { id: 'lolroms', label: 'LoLROMs', file: 'lolrom_data.7z', about: 'Console and arcade sets (about 5 MB).' },
   { id: 'myabandonware', label: 'MyAbandonware', file: 'myabandonware_data.7z', about: 'Older and abandoned games, single downloads per game (about 4 MB).' },
   { id: 'pleasuredome', label: 'PleasureDome', file: 'pleasuredome_data.7z', about: 'Mostly MAME update packs (tiny).' },
 ];
 const BY_ID = new Map(SOURCES.map((s) => [s.id, s]));
+// Sites that closed: their lists are deleted from the PC when the app starts.
+// Myrient shut down on 31 March 2026; every link in its list fails.
+const RETIRED = ['myrient'];
 
-const INDEX_VERSION = 2; // 2: region, language, version tags and a per-game key (for the filters)
+const INDEX_VERSION = 3; // 2: region, language, version tags and a per-game key (for the filters); 3: "[... hack ...]" tags count as hacks
 const BATCH = 20000; // rows read per step while indexing, so the app stays responsive
 
 function sourceInfo(id) {
@@ -246,6 +248,21 @@ class Catalogs {
     this.dbs = new Map(); // source id -> open index
     this.updates = new Map(); // source id -> true when a newer list was published
     this.collCache = new Map(); // source id -> collection names in its index
+    this.retired = this.dropRetired(); // ids of lists removed just now
+  }
+
+  /** Delete the lists of sites that have closed. Returns their ids. */
+  dropRetired() {
+    const gone = [];
+    for (const id of RETIRED) {
+      const file = this.indexFile(id);
+      if (!this.meta[id] && !fs.existsSync(file)) continue;
+      try { fs.rmSync(file, { force: true }); } catch { continue; } // in use: try again next start
+      delete this.meta[id];
+      gone.push(id);
+    }
+    if (gone.length) { try { this.saveMeta(); } catch { /* read-only folder */ } }
+    return gone;
   }
 
   /** Lists made by an older RetroConnect that need the filter columns added. */

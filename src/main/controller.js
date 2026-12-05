@@ -195,6 +195,7 @@ class Controller extends EventEmitter {
     this.romDownloads.concurrency = this.cfg.getDownloadsAtOnce;
     this.romDownloads.start();
     this.upgradeCatalogs();
+    if (this.catalogs.retired.includes('myrient')) this.log("Removed Myrient's game list: the site closed in March 2026, so none of its links work any more");
     return this.state();
   }
 
@@ -2222,12 +2223,13 @@ class Controller extends EventEmitter {
    * The window shows the folder the game is in, with the game highlighted, and
    * saves whatever is downloaded there into that system's folder.
    */
-  browseGame({ source, id, download } = {}) {
+  browseGame({ source, id, download, get = false } = {}) {
     const romsDir = this.romsDirOrThrow();
     let url;
     let folder;
     let name;
     let system;
+    let gameId = null;
     if (download != null) {
       const it = this.romDownloads.get(String(download));
       if (!it) throw new Error("That download isn't in the list any more");
@@ -2236,12 +2238,19 @@ class Controller extends EventEmitter {
     } else {
       const g = this.catalogs.game(String(source), Number(id));
       ({ url, name, system } = g);
+      gameId = g.id;
+      source = g.source;
       folder = path.join(romsDir, this.systemFolder(romsDir, g.system, g.dir));
     }
     if (!/^https:\/\//i.test(String(url))) throw new Error('That game has no web page to open');
     const page = new URL('.', url).href; // the folder listing the game is in
     const find = String(name).replace(/\.[a-z0-9]{1,5}$/i, '');
-    this.emit('browse', { url: page, folder, find, system });
+    if (get && download == null) {
+      // Get: straight to the download, with the site's page as the fallback.
+      this.emit('getGame', { url, page, folder, find, system, source, gameId });
+    } else {
+      this.emit('browse', { url: page, folder, find, system, source, gameId });
+    }
     return true;
   }
 

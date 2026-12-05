@@ -175,8 +175,8 @@ test('a failed list download is reported and leaves nothing behind', async (t) =
   const srv = await fileServer({});
   t.after(srv.close);
   const cats = new catalog.Catalogs(dir, { fetchImpl: (u, o) => fetch(u.replace(/^https:\/\/github\.com\/[^]*\/resources/, srv.base), o) });
-  await assert.rejects(cats.install('myrient'), /HTTP 404/);
-  const st = cats.status().find((s) => s.id === 'myrient');
+  await assert.rejects(cats.install('myabandonware'), /HTTP 404/);
+  const st = cats.status().find((s) => s.id === 'myabandonware');
   assert.equal(st.installed, false);
   assert.match(st.error, /HTTP 404/);
   assert.equal(st.job, null);
