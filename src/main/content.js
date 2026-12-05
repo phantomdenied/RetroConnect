@@ -15,6 +15,8 @@ const { execFile } = require('child_process');
 const raInstaller = require('./retroarch-installer');
 
 const DISC_INDEX = /\.(m3u|cue|ccd|gdi)$/i;
+const DISC_IMAGE = /\.(iso|chd|img|mdf|nrg|cso|pbp|rvz|wbfs)$/i;
+const SKIP_FILES = /(?:^|[\\/])(?:readme|read me|nfo|info).*\.(?:txt|nfo|htm|html)$|(?:^|[\\/])(?:readme|read me)$/i;
 const KEEP = 3; // unpacked discs kept in the cache
 
 /** 'zip', '7z' or null, from the file's first bytes. */
@@ -85,7 +87,8 @@ async function prepare(romFile, sha256, cacheDir, { onProgress = null, log = () 
   if (!kind) return romFile;
   const names = await list(romFile);
   const index = pickDiscIndex(names);
-  if (!index && known) return romFile; // one cartridge ROM in a zip: RetroArch handles it
+  const discImage = !index && names.find((n) => DISC_IMAGE.test(n));
+  if (!index && !discImage && known) return romFile; // one cartridge ROM in a zip: RetroArch handles it
   const dest = path.join(cacheDir, sha256);
   const target = index || names[0];
   if (!target) throw new Error(`${path.basename(romFile)} is an empty archive`);
@@ -107,7 +110,7 @@ async function prepare(romFile, sha256, cacheDir, { onProgress = null, log = () 
 
 // ----- unpacking for good (in the ROM folder) ----------------------------------------
 
-const CD_SYSTEMS = new Set(['psx', 'segacd', 'pce', 'sgx', 'gcm']);
+const CD_SYSTEMS = new Set(['psx', 'segacd', 'pce', 'sgx', 'gcm', 'ps2', 'dc', 'saturn', 'psp']);
 
 /** Is this library file one RetroArch can't open well as it is? Worth checking at all? */
 function worthChecking(relPath, systemKey) {
@@ -127,6 +130,7 @@ async function unpackReason(file, { list = listArchive } = {}) {
   if (!kind) return null;
   const names = await list(file).catch(() => []);
   if (pickDiscIndex(names)) return 'disc';
+  if (names.some((n) => DISC_IMAGE.test(n))) return 'disc';
   if (!/^\.[a-z0-9]{1,4}$/.test(ext)) return 'noext';
   return null;
 }
@@ -138,8 +142,10 @@ async function unpackReason(file, { list = listArchive } = {}) {
  */
 async function unpackInPlace(file, { remove, list = listArchive, unpack = raInstaller.extract, onProgress = null } = {}) {
   const dir = path.dirname(file);
-  const names = await list(file);
-  if (!names.length) throw new Error(`${path.basename(file)} is empty`);
+  const allNames = await list(file);
+  if (!allNames.length) throw new Error(`${path.basename(file)} is empty`);
+  const names = allNames.filter((n) => !SKIP_FILES.test(n));
+  if (!names.length) throw new Error(`${path.basename(file)} contains only readme/info files`);
   const clash = names.filter((n) => fs.existsSync(path.join(dir, ...n.split(/[\\/]/))));
   if (clash.length) throw new Error(`Can't unpack: ${clash[0]} is already in that folder`);
   const staging = path.join(dir, `.rc-unpack-${process.pid}-${Date.now()}`);
@@ -154,7 +160,6 @@ async function unpackInPlace(file, { remove, list = listArchive, unpack = raInst
       await fsp.rename(from, to);
     }
   } catch (err) {
-    // Put things back the way they were: nothing half-moved stays behind.
     for (const n of names) {
       const to = path.join(dir, ...n.split(/[\\/]/));
       if (fs.existsSync(to) && !fs.existsSync(path.join(staging, ...n.split(/[\\/]/)))) {

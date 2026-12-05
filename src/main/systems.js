@@ -35,6 +35,12 @@ const SYSTEMS = [
   { key: 'a78', short: '7800', thumbs: 'Atari - 7800', folder: /\b7800\b/i },
   { key: 'a26', short: '2600', thumbs: 'Atari - 2600', folder: /\b2600\b/i },
   { key: 'd64', short: 'C64', thumbs: 'Commodore - 64', folder: /commodore 64|\bc64\b/i },
+  { key: 'wii', short: 'Wii', thumbs: 'Nintendo - Wii', folder: /\bwii\b(?!\s*u)/i },
+  { key: 'nds', short: 'DS', thumbs: 'Nintendo - Nintendo DS', folder: /nintendo ds|\bnds\b|\b(ntr|twl)\b/i },
+  { key: 'ps2', short: 'PS2', thumbs: 'Sony - PlayStation 2', folder: /playstation 2|\bps2\b/i },
+  { key: 'psp', short: 'PSP', thumbs: 'Sony - PlayStation Portable', folder: /playstation portable|\bpsp\b/i },
+  { key: 'dc', short: 'DC', thumbs: 'Sega - Dreamcast', folder: /dreamcast|\bdc\b/i },
+  { key: 'saturn', short: 'SAT', thumbs: 'Sega - Saturn', folder: /\bsaturn\b/i },
   { key: 'zip', short: 'ARC', thumbs: 'FBNeo - Arcade Games', folder: /arcade|\bfbneo\b|\bfba\b|\bmame\b|neo ?geo/i },
 ];
 
@@ -44,7 +50,9 @@ const BY_EXTENSION = {
   n64: 'n64', z64: 'n64', v64: 'n64', gb: 'gb', gbc: 'gbc', gba: 'gba',
   md: 'md', gen: 'md', smd: 'md', '32x': '32x', sms: 'sms', gg: 'gg',
   pce: 'pce', sgx: 'sgx', a26: 'a26', a78: 'a78', lnx: 'lnx', j64: 'j64',
-  d64: 'd64', gcm: 'gcm', rvz: 'gcm', zip: 'zip',
+  d64: 'd64', gcm: 'gcm', rvz: 'gcm', wad: 'wii', nds: 'nds', srl: 'nds',
+  iso: 'ps2', cso: 'psp', pbp: 'psp', gdi: 'dc', cdi: 'dc',
+  zip: 'zip',
 };
 
 const BY_KEY = new Map(SYSTEMS.map((s) => [s.key, s]));

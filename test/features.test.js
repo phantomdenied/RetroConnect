@@ -278,8 +278,10 @@ test('controller: update cores re-downloads every installed core and reports whi
   const calls = [];
   const fetchCore = async (name, dest, _log, opts) => {
     calls.push([name, opts && opts.onlyIfChanged]);
-    if (name === 'snes9x_libretro') write(path.join(dest, platforms.coreFilename(name)), 'new snes');
-    return path.join(dest, platforms.coreFilename(name));
+    const fp = path.join(dest, platforms.coreFilename(name));
+    if (name === 'snes9x_libretro') write(fp, 'new snes');
+    else if (!fs.existsSync(fp)) write(fp, `${name} content`);
+    return fp;
   };
   const c = new Controller({ dataDir: path.join(dir, 'data'), fetchCore, pollMs: 60000 });
   await c.init();
@@ -287,9 +289,14 @@ test('controller: update cores re-downloads every installed core and reports whi
   await c.saveSettings({ coresDir });
 
   const r = await c.updateCores();
-  assert.deepEqual(calls.map((x) => x[0]).sort(), ['fceumm_libretro', 'snes9x_libretro']);
-  assert.ok(calls.every((x) => x[1] === true));
-  assert.deepEqual(r, { checked: 2, updated: ['snes9x_libretro'] });
+  const updateCalls = calls.filter((x) => x[1] === true);
+  const installCalls = calls.filter((x) => !x[1]);
+  assert.deepEqual(updateCalls.map((x) => x[0]).sort(), ['fceumm_libretro', 'snes9x_libretro']);
+  assert.ok(installCalls.length > 0, 'missing cores from core map are installed');
+  assert.ok(installCalls.every((x) => !x[1]), 'install calls do not use onlyIfChanged');
+  assert.equal(r.checked, 2);
+  assert.deepEqual(r.updated, ['snes9x_libretro']);
+  assert.ok(r.installed.length > 0, 'newly installed cores are reported');
   assert.equal(c.state().busy, null);
 
   c.playing = true;

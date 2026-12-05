@@ -1128,10 +1128,22 @@ function renderSettings() {
           class: 'btn small',
           disabled: Boolean(S.busy) || Boolean(S.hosting) || Boolean(S.playing),
           onclick: () => act(() => rc.updateCores(), {
-            success: (r) => (r.updated.length ? `Updated ${r.updated.length} of ${r.checked} cores` : `All ${r.checked} cores are already the latest`),
+            success: (r) => {
+              const parts = [];
+              if (r.updated.length) parts.push(`Updated ${r.updated.length} of ${r.checked} cores`);
+              if (r.installed && r.installed.length) parts.push(`Installed ${r.installed.length} new core(s)`);
+              return parts.length ? parts.join('. ') : `All ${r.checked} cores are already the latest`;
+            },
           }),
         }, S.busy === 'Updating cores' ? 'Updating cores…' : 'Update cores to latest'),
-        h('span', { class: 'muted small' }, `Downloads the newest build of every installed core from libretro (like RetroArch's Online Updater). Old copies are kept as .old. When ${buddyName()} joins your games, they get your copy automatically.`)),
+        h('button', {
+          class: 'btn small',
+          disabled: Boolean(S.busy) || Boolean(S.hosting) || Boolean(S.playing),
+          onclick: () => act(() => rc.installBios(), {
+            success: (r) => r.installed.length ? `Installed ${r.installed.length} BIOS file(s)` : 'All BIOS files are already installed',
+          }),
+        }, S.busy === 'Installing BIOS files' ? 'Installing BIOS…' : 'Install BIOS files'),
+        h('span', { class: 'muted small' }, `Downloads the newest build of every installed core from libretro and installs any missing cores from your core map (like RetroArch's Online Updater). Old copies are kept as .old. When ${buddyName()} joins your games, they get your copy automatically. Install BIOS files downloads required BIOS for systems like PS2 and Saturn.`)),
       h('table', { class: 'cores' }, h('tbody', {}, coreRows.map(([ext, core]) => h('tr', {},
         h('td', {}, `.${ext}`),
         h('td', {}, h('input', {

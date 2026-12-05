@@ -19,6 +19,7 @@ const LOLROMS_MOVES = [
   ['Nintendo/GameCube/Triforce (Arcade)/BIN CUE/', 'Nintendo/GameCube/Triforce/'],
   ['Nintendo/GameCube/Triforce (Arcade)/ISO/', 'Nintendo/GameCube/Triforce/ISO/'],
   // Renamed systems.
+  ['SONY/PlayStation Portable (PSP)/', 'Sony - PlayStation Portable/'],
   ['SONY/PlayStation 2/', 'Sony - PlayStation 2/'],
   ['SONY/PlayStation/', 'Sony - PlayStation/'],
   ['Nintendo/64/GameCube/', 'Nintendo/GameCube/'],
@@ -51,6 +52,7 @@ const LOLROMS_MOVES = [
   ...flatten('Nintendo/Game Boy Advance', ['VC', 'Aftermarket', 'BIOS', 'GameCube']),
   ...flatten('Nintendo/Game Boy', ['Aftermarket', 'BIOS']),
   ...flatten('Nintendo/Game Boy Color', ['BIOS']),
+  ...flatten('Nintendo/Wii', ['USA', 'Europe', 'Japan', 'Misc Regions', 'Demo']),
   ...flatten('Atari/Lynx', ['bll', 'lnx', 'lyx']),
 ];
 

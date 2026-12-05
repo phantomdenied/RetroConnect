@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('rc', {
   raSetupApply: (opts) => call('ra-setup:apply', opts),
   raSetupCores: (names) => call('ra-setup:cores', names),
   updateCores: () => call('cores:update'),
+  installBios: () => call('bios:install'),
   sendFilesAdd: (paths) => call('files:add', paths),
   sendFilesRemove: (ids) => call('files:remove', ids),
   receiveFiles: (ids) => call('files:receive', ids),

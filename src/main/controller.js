@@ -46,6 +46,33 @@ const POLL_MS = 4000;
 const MANIFEST_REFRESH_MS = 30000;
 const WATCH_POLL_MS = 800; // how often the apps compare notes while watching together
 
+const BIOS_REPO = 'https://raw.githubusercontent.com/Abdess/retrobios/main/bios';
+const BIOS_REQS = {
+  pcsx2_libretro: {
+    label: 'PS2',
+    check: async (sysDir) => {
+      const dir = path.join(sysDir, 'pcsx2', 'bios');
+      try {
+        const files = await fs.promises.readdir(dir);
+        return files.some((f) => /\.bin$/i.test(f));
+      } catch { return false; }
+    },
+    files: [],
+    hint: "put a PS2 BIOS in RetroArch's system\\pcsx2\\bios\\ folder",
+    downloads: [
+      { url: `${BIOS_REPO}/Sony/PlayStation%202/SCPH-39001.bin`, dest: 'SCPH-39001.bin', subdir: path.join('pcsx2', 'bios') },
+    ],
+  },
+  mednafen_saturn_libretro: {
+    label: 'Saturn',
+    files: ['sega_101.bin', 'mpr-17933.bin', 'saturn_bios.bin'],
+    hint: "put sega_101.bin in RetroArch's system\\ folder",
+    downloads: [
+      { url: `${BIOS_REPO}/Sega/Saturn/saturn_bios_U.bin`, dest: 'mpr-17933.bin' },
+    ],
+  },
+};
+
 function isTailscaleIp(ip) {
   const m = /^100\.(\d+)\./.exec(ip);
   return Boolean(m) && Number(m[1]) >= 64 && Number(m[1]) <= 127;
@@ -1490,6 +1517,75 @@ class Controller extends EventEmitter {
     };
   }
 
+  async _systemDir() {
+    const cfgFile = raSetup.configPath(config.retroarchCmd(this.cfg));
+    const settings = await raSetup.readSettings(cfgFile);
+    return raSetup.systemDir(cfgFile, settings);
+  }
+
+  async assertBiosPresent(coreName) {
+    const req = BIOS_REQS[coreName];
+    if (!req) return;
+    const sysDir = await this._systemDir();
+    let ok = false;
+    if (req.check) {
+      ok = await req.check(sysDir);
+    } else {
+      let names = [];
+      try { names = (await fs.promises.readdir(sysDir)).map((n) => n.toLowerCase()); } catch {}
+      ok = req.files.some((f) => names.includes(f.toLowerCase()));
+    }
+    if (!ok) throw new Error(`${req.label} games need a BIOS to run. Use "Install BIOS files" in Settings → Cores, or ${req.hint}`);
+  }
+
+  async installBios() {
+    return this.withBusy('Installing BIOS files', async () => {
+      const sysDir = await this._systemDir();
+      const cores = new Set(Object.values(this.cfg.coreMap || {}));
+      const needed = [];
+      for (const [core, req] of Object.entries(BIOS_REQS)) {
+        if (!cores.has(core) || !req.downloads) continue;
+        let ok = false;
+        if (req.check) {
+          ok = await req.check(sysDir);
+        } else {
+          let names = [];
+          try { names = (await fs.promises.readdir(sysDir)).map((n) => n.toLowerCase()); } catch {}
+          ok = req.files.some((f) => names.includes(f.toLowerCase()));
+        }
+        if (!ok) needed.push({ core, req });
+      }
+      if (!needed.length) { this.log('All BIOS files are already installed'); return { installed: [] }; }
+      const installed = [];
+      const failed = [];
+      const total = needed.reduce((n, e) => n + e.req.downloads.length, 0);
+      let done = 0;
+      for (const { req } of needed) {
+        for (const dl of req.downloads) {
+          done++;
+          this.progress({ label: `Downloading ${req.label} BIOS`, done, total, count: true });
+          const dest = path.join(sysDir, ...(dl.subdir ? [dl.subdir] : []), dl.dest);
+          if (fs.existsSync(dest)) { installed.push(dl.dest); continue; }
+          try {
+            await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+            const res = await (this.fetchImpl || globalThis.fetch)(dl.url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const buf = Buffer.from(await res.arrayBuffer());
+            await fs.promises.writeFile(dest, buf);
+            installed.push(dl.dest);
+            this.log(`Installed ${req.label} BIOS: ${dl.dest}`);
+          } catch (err) {
+            failed.push(dl.dest);
+            this.log(`Failed to download ${dl.dest}: ${err.message}`, 'warn');
+          }
+        }
+      }
+      this.progress({ label: 'Installing BIOS files', done: total, total, count: true });
+      if (failed.length) throw new Error(`Couldn't download: ${failed.join(', ')}. Check your internet and try again.`);
+      return { installed };
+    });
+  }
+
   assertRetroArchClosed() {
     if (this.hosting || this.playing || this.launching) throw new Error('Close RetroArch (finish your game) first');
   }
@@ -1544,9 +1640,12 @@ class Controller extends EventEmitter {
       const fetchCore = this.fetchCore || fetchCoreFromBuildbot;
       const before = await this.library.scanCores();
       if (!before.length) throw new Error('No cores installed yet. Use RetroArch → "Set it all up for me" first.');
+      const installed = new Set(before.map((c) => c.name));
+      const missing = [...new Set(Object.values(this.cfg.coreMap || {}))].filter((n) => !installed.has(n));
+      const total = before.length + missing.length;
       const failed = [];
       for (let i = 0; i < before.length; i++) {
-        this.progress({ label: `Updating cores (${i + 1} of ${before.length})`, done: i, total: before.length, percent: false, count: true });
+        this.progress({ label: `Updating cores (${i + 1} of ${total})`, done: i, total, percent: false, count: true });
         try {
           await fetchCore(before[i].name, this.library.coresDir, (m) => this.log(m), { onlyIfChanged: true });
         } catch (err) {
@@ -1554,15 +1653,27 @@ class Controller extends EventEmitter {
           this.log(`${before[i].name}: ${err.message}`, 'warn');
         }
       }
-      this.progress({ label: 'Updating cores', done: before.length, total: before.length, count: true });
+      for (let i = 0; i < missing.length; i++) {
+        this.progress({ label: `Installing ${missing[i].replace(/_libretro$/, '')} (${before.length + i + 1} of ${total})`, done: before.length + i, total, percent: false, count: true });
+        try {
+          await fetchCore(missing[i], this.library.coresDir, (m) => this.log(m));
+          this.log(`Installed ${missing[i].replace(/_libretro$/, '')}`);
+        } catch (err) {
+          failed.push(missing[i]);
+          this.log(`${missing[i]}: ${err.message}`, 'warn');
+        }
+      }
+      this.progress({ label: 'Updating cores', done: total, total, count: true });
       const after = new Map((await this.library.scanCores()).map((c) => [c.name, c.sha256]));
       const updated = before.filter((c) => after.has(c.name) && after.get(c.name) !== c.sha256).map((c) => c.name);
-      this.log(updated.length
-        ? `Updated ${updated.length} core(s): ${updated.map((n) => n.replace(/_libretro$/, '')).join(', ')}`
-        : 'All your cores were already the latest');
+      const newlyInstalled = missing.filter((n) => after.has(n));
+      const summary = [];
+      if (updated.length) summary.push(`Updated ${updated.length} core(s): ${updated.map((n) => n.replace(/_libretro$/, '')).join(', ')}`);
+      if (newlyInstalled.length) summary.push(`Installed ${newlyInstalled.length} new core(s): ${newlyInstalled.map((n) => n.replace(/_libretro$/, '')).join(', ')}`);
+      this.log(summary.length ? summary.join('. ') : 'All your cores were already the latest');
       this.emitState();
       if (failed.length) throw new Error(`Couldn't update: ${failed.join(', ')}. Check your internet and try again.`);
-      return { checked: before.length, updated };
+      return { checked: before.length, updated, installed: newlyInstalled };
     });
   }
 
@@ -1941,6 +2052,7 @@ class Controller extends EventEmitter {
     if (!coreName.endsWith('_libretro')) coreName += '_libretro';
     const core = await this.library.findCore(coreName);
     if (!core) throw new Error(`${coreName} isn't installed. Get it in Settings → Cores.`);
+    await this.assertBiosPresent(coreName);
     const info = await this.gameCheats(sha);
     const romFile = this.library.romPath(rom);
     const launchFile = await this.launchPath(rom.sha256, romFile);
@@ -1962,8 +2074,10 @@ class Controller extends EventEmitter {
     }
     this.playing = { rom, core, host: null, solo: true };
     this.emitState();
+    this.log(`Playing ${rom.path} with ${coreName}`);
     const play = this.startPlay(rom, 'solo', null);
     this.launch(this.cfg, 'solo', this.library.corePath(core), launchFile, { overrides })
+      .then((code) => { if (code) this.log(`RetroArch exited with code ${code}`, 'warn'); })
       .catch((err) => this.log(err.message, 'error'))
       .finally(() => { this.endPlay(play); this.playing = null; this.emitState(); });
     return this.state();
@@ -2343,6 +2457,7 @@ class Controller extends EventEmitter {
     if (!core) {
       throw new Error(`${coreName} isn't installed. Get it in RetroArch → Online Updater → Core Downloader.`);
     }
+    await this.assertBiosPresent(coreName);
     if (!this.cfg.sharedSecret) throw new Error('Set up a shared secret first (Settings)');
     const contentPath = await this.launchPath(rom.sha256, this.library.romPath(rom));
 

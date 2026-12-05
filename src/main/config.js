@@ -24,7 +24,8 @@ const DEFAULT_CORE_MAP = {
   '32x': 'picodrive_libretro', segacd: 'genesis_plus_gx_libretro',
   sgx: 'mednafen_supergrafx_libretro', lnx: 'handy_libretro', j64: 'virtualjaguar_libretro',
   a78: 'prosystem_libretro', d64: 'vice_x64sc_libretro', psx: 'pcsx_rearmed_libretro',
-  gcm: 'dolphin_libretro',
+  gcm: 'dolphin_libretro', wii: 'dolphin_libretro', nds: 'melonds_libretro',
+  ps2: 'pcsx2_libretro', psp: 'ppsspp_libretro', dc: 'flycast_libretro', saturn: 'mednafen_saturn_libretro',
 };
 
 function defaults() {

@@ -27,6 +27,7 @@ const RAW = `${REPO}/raw/main/resources`;
 
 const SOURCES = [
   { id: 'lolroms', label: 'LoLROMs', file: 'lolrom_data.7z', about: 'Console and arcade sets (about 5 MB).' },
+  { id: 'lolroms-extra', label: 'LoLROMs (Extra)', file: null, about: 'PS2, DS and more from LoLROMs (built-in, no download needed).', bundled: true },
   { id: 'myabandonware', label: 'MyAbandonware', file: 'myabandonware_data.7z', about: 'Older and abandoned games, single downloads per game (about 4 MB).' },
   { id: 'pleasuredome', label: 'PleasureDome', file: 'pleasuredome_data.7z', about: 'Mostly MAME update packs (tiny).' },
 ];
@@ -41,6 +42,7 @@ const BATCH = 20000; // rows read per step while indexing, so the app stays resp
 function sourceInfo(id) {
   const s = BY_ID.get(String(id));
   if (!s) throw new Error(`Unknown game list: ${id}`);
+  if (s.bundled) return { ...s, url: null, page: null };
   return { ...s, url: `${RAW}/${s.file}`, page: `${REPO}/blob/main/resources/${s.file}` };
 }
 
@@ -209,6 +211,52 @@ async function buildIndex(srcFile, outFile, { onProgress = null } = {}) {
   }
 }
 
+const BUNDLED_DATA = path.join(__dirname, '..', 'data', 'lolroms-extra.json');
+
+async function buildBundledIndex(outFile, { onProgress = null } = {}) {
+  const data = JSON.parse(fs.readFileSync(BUNDLED_DATA, 'utf8'));
+  const { DatabaseSync } = sqlite();
+  const tmp = `${outFile}.building`;
+  await fsp.rm(tmp, { force: true });
+  const out = new DatabaseSync(tmp);
+  try {
+    out.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE games (
+        id INTEGER PRIMARY KEY, system TEXT NOT NULL, name TEXT NOT NULL, lname TEXT NOT NULL,
+        size INTEGER, modified TEXT, url TEXT NOT NULL, dir TEXT NOT NULL, collection TEXT, folder TEXT,
+        gkey TEXT, regions TEXT, langs TEXT, flags INTEGER, rank INTEGER
+      );`);
+    const insert = out.prepare('INSERT INTO games (system, name, lname, size, url, dir, collection, folder, gkey, regions, langs, flags, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    let kept = 0;
+    const entries = Object.entries(data);
+    const total = entries.reduce((n, [, v]) => n + v.games.length, 0);
+    out.exec('BEGIN');
+    for (const [sysKey, cfg] of entries) {
+      for (const [name, size] of cfg.games) {
+        if (!isContentFile(name)) continue;
+        const url = cfg.base + encodeURIComponent(name);
+        const info = romtags.parseName(name);
+        insert.run(sysKey, name, name.toLowerCase(), size, url, cfg.dir, '', cfg.dir, info.key, romtags.listText(info.regions), romtags.listText(info.langs), info.flags, romtags.baseRank(info, ''));
+        kept++;
+        if (onProgress && kept % 2000 === 0) { out.exec('COMMIT'); onProgress(kept, total); out.exec('BEGIN'); await nextTick(); }
+      }
+    }
+    out.exec('COMMIT');
+    if (onProgress) onProgress(kept, total);
+    finishIndex(out);
+    out.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('games', String(kept));
+    out.close();
+    await fsp.rm(outFile, { force: true });
+    await fsp.rename(tmp, outFile);
+    return kept;
+  } catch (err) {
+    try { out.close(); } catch { /* already closed */ }
+    await fsp.rm(tmp, { force: true });
+    throw err;
+  }
+}
+
 /** Unpack a .7z with the bundled 7-Zip. */
 function extract7z(archive, outDir) {
   const exe = require('./retroarch-installer').sevenZipPath();
@@ -330,6 +378,7 @@ class Catalogs {
   async install(id, onChange = () => {}) {
     const src = sourceInfo(id);
     if (this.jobs.has(src.id)) throw new Error(`${src.label}'s list is already being downloaded`);
+    if (src.bundled) return this.installBundled(src, onChange);
     const job = { stage: 'download', done: 0, total: 0 };
     this.jobs.set(src.id, job);
     this.errors.delete(src.id);
@@ -380,9 +429,33 @@ class Catalogs {
     }
   }
 
+  async installBundled(src, onChange = () => {}) {
+    const job = { stage: 'index', done: 0, total: 0 };
+    this.jobs.set(src.id, job);
+    this.errors.delete(src.id);
+    onChange();
+    try {
+      this.close(src.id);
+      const games = await buildBundledIndex(this.indexFile(src.id), {
+        onProgress: (done, total) => { job.done = done; job.total = total; onChange(); },
+      });
+      this.meta[src.id] = { games, builtAt: Date.now(), version: INDEX_VERSION };
+      this.collCache.delete(src.id);
+      this.saveMeta();
+      return games;
+    } catch (err) {
+      this.errors.set(src.id, err.message || String(err));
+      throw err;
+    } finally {
+      this.jobs.delete(src.id);
+      onChange();
+    }
+  }
+
   /** Has the site's list changed since we downloaded it? */
   async checkUpdate(id) {
     const src = sourceInfo(id);
+    if (src.bundled) return false;
     const m = this.meta[src.id];
     if (!m) return false;
     const res = await this.fetchImpl(src.url, { method: 'HEAD', headers: { 'User-Agent': this.userAgent } });
@@ -523,4 +596,4 @@ class Catalogs {
   }
 }
 
-module.exports = { Catalogs, SOURCES, sourceInfo, buildIndex, upgradeIndex, matchFolder, fileName, collectionOf, likeTerms, extract7z, INDEX_VERSION };
+module.exports = { Catalogs, SOURCES, sourceInfo, buildIndex, buildBundledIndex, upgradeIndex, matchFolder, fileName, collectionOf, likeTerms, extract7z, INDEX_VERSION };

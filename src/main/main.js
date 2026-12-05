@@ -136,6 +136,7 @@ function wireIpc() {
   handle('ra-setup:info', () => controller.retroarchSetupInfo());
   handle('ra-setup:apply', (opts) => controller.applyRetroArchSettings(opts || {}));
   handle('cores:update', () => controller.updateCores());
+  handle('bios:install', () => controller.installBios());
   handle('files:add', (paths) => controller.addToOutbox(Array.isArray(paths) ? paths.map(String) : []));
   handle('files:remove', (ids) => controller.removeFromOutbox(Array.isArray(ids) ? ids : []));
   handle('files:receive', (ids) => controller.receiveFiles(Array.isArray(ids) ? ids.map(String) : []));
