@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: rcthumb:; media-src rcvideo:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: rcthumb: https://image.tmdb.org; media-src rcvideo:; connect-src http://127.0.0.1:*">
   <title>RetroConnect</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="theme-pixel.css" id="theme-css">
@@ -55,6 +55,7 @@
         <button class="nav-item" data-view="files" id="nav-files">Files</button>
         <button class="nav-item" data-view="videos" id="nav-videos">Videos</button>
         <button class="nav-item" data-view="patcher">Patcher</button>
+        <button class="nav-item" data-view="vyla" id="nav-vyla">Streaming</button>
         <button class="nav-item" data-view="buddy">Connect</button>
         <button class="nav-item" data-view="retroarch">RetroArch</button>
         <button class="nav-item" data-view="settings">Settings</button>
@@ -90,6 +91,16 @@
         <div id="video-lists"></div>
       </section>
       <section id="view-patcher" class="view" hidden></section>
+      <section id="view-vyla" class="view" hidden>
+        <div class="view-head">
+          <h1>Streaming</h1>
+          <div class="view-actions">
+            <input id="vyla-search" class="input" type="search" placeholder="Search movies &amp; TV..." style="width:220px">
+            <button id="vyla-search-btn" class="btn" type="button">Search</button>
+          </div>
+        </div>
+        <div id="vyla-grid"></div>
+      </section>
       <section id="view-buddy" class="view" hidden></section>
       <section id="view-retroarch" class="view" hidden></section>
       <section id="view-settings" class="view" hidden></section>

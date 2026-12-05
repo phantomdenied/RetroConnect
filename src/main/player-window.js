@@ -49,12 +49,13 @@ const MODES = VIDEO_MODES.length + 1;
 
 class PlayerWindow {
   /** getWin: () => the main BrowserWindow; send(channel, payload) to the page. */
-  constructor({ getWin, send, controller, tmpDir, dataDir = path.dirname(tmpDir), log = () => {} }) {
+  constructor({ getWin, send, controller, tmpDir, dataDir = path.dirname(tmpDir), log = () => {}, streamUrls = null }) {
     this.getWin = getWin;
     this.send = send;
     this.controller = controller;
     this.tmpDir = tmpDir;
     this.log = log;
+    this.streamUrls = streamUrls;
     this.exe = findMpv();
     this.win = null;
     this.player = null;
@@ -187,6 +188,11 @@ class PlayerWindow {
       const v = await this.controller.videoFile(String(id));
       if (!v) throw new Error('That video is no longer in your videos folder');
       src = { file: v.path };
+    } else if (where === 'stream') {
+      if (!/^[0-9a-f]{24}$/.test(String(id))) throw new Error('Bad stream id');
+      const entry = this.streamUrls && this.streamUrls.get(id);
+      if (!entry) throw new Error('Stream not registered — resolve it first');
+      src = { url: entry.url };
     } else {
       const cfg = this.controller.cfg;
       if (!cfg.peerAddress || !cfg.sharedSecret) throw new Error('Not connected to your buddy');

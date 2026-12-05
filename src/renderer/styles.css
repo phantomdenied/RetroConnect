@@ -345,3 +345,31 @@ body.video-full .video-controls { padding: 0 14px; }
 .dl-bar { height: 4px; margin-top: 6px; border-radius: 999px; background: var(--panel-2, rgba(255,255,255,.06)); overflow: hidden; }
 .dl-fill { height: 100%; background: var(--accent-2); transition: width .25s linear; }
 .get-source .sys { font-size: 11px; }
+
+/* Streaming */
+.vyla-row-title { font-size: 15px; font-weight: 700; margin: 18px 0 10px; }
+.vyla-row-title:first-child { margin-top: 0; }
+.vyla-posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 14px; }
+.vyla-card { cursor: pointer; border-radius: var(--radius); overflow: hidden; background: var(--panel); transition: transform .15s; }
+.vyla-card:hover { transform: scale(1.04); }
+.vyla-card img { width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block; background: var(--panel-2); }
+.vyla-card .vc-info { padding: 6px 8px; }
+.vyla-card .vc-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vyla-card .vc-sub { font-size: 11px; color: var(--muted); }
+.vyla-detail { padding: 16px; }
+.vyla-detail .vd-top { display: flex; gap: 16px; margin-bottom: 14px; }
+.vyla-detail .vd-poster { width: 140px; flex: none; border-radius: var(--radius); }
+.vyla-detail .vd-poster img { width: 100%; border-radius: var(--radius); }
+.vyla-detail .vd-meta { flex: 1; min-width: 0; }
+.vyla-detail h2 { font-size: 18px; margin: 0 0 4px; }
+.vyla-detail .vd-tags { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.vyla-detail .vd-overview { font-size: 13px; line-height: 1.5; color: var(--muted); margin-bottom: 12px; max-height: 100px; overflow-y: auto; }
+.vyla-detail .vd-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.vyla-seasons select { margin: 8px 0; }
+.vyla-episodes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.vyla-ep { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; cursor: pointer; background: var(--panel); }
+.vyla-ep:hover { background: var(--panel-2); }
+.vyla-ep .ep-num { font-weight: 700; min-width: 28px; text-align: center; }
+.vyla-ep img { width: 80px; height: 45px; object-fit: cover; border-radius: 4px; flex: none; background: var(--panel-2); }
+.vyla-ep .ep-name { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vyla-loading { text-align: center; padding: 40px 0; color: var(--muted); }

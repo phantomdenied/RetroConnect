@@ -138,11 +138,12 @@ function parseRange(header, size) {
 function cleanWatch(w) {
   if (!w || typeof w !== 'object' || typeof w.party !== 'string' || !PARTY.test(w.party)) return null;
   const v = w.video || {};
-  if (typeof v.id !== 'string' || !ID.test(v.id) || (v.on !== 'publisher' && v.on !== 'peer')) return null;
+  if (typeof v.id !== 'string' || !ID.test(v.id) || (v.on !== 'publisher' && v.on !== 'peer' && v.on !== 'stream')) return null;
   const num = (n, max) => (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max ? n : 0);
   return {
     party: w.party,
-    video: { id: v.id, name: cleanName(v.name), on: v.on },
+    video: { id: v.id, name: cleanName(v.name), on: v.on,
+      ...(v.on === 'stream' && typeof v.streamUrl === 'string' && /^https?:\/\//.test(v.streamUrl) ? { streamUrl: v.streamUrl.slice(0, 2000) } : {}) },
     version: Math.floor(num(w.version, 1e12)),
     playing: w.playing === true,
     position: num(w.position, 1e7),

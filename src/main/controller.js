@@ -920,7 +920,7 @@ class Controller extends EventEmitter {
     const bw = this.buddyWatch;
     const invite = !w && bw && bw.leader ? {
       party: bw.party, by: bw.by || this.buddyName(),
-      video: { id: bw.video.id, name: bw.video.name, where: bw.video.on === 'publisher' ? 'buddy' : 'me' },
+      video: { id: bw.video.id, name: bw.video.name, where: bw.video.on === 'stream' ? 'stream' : bw.video.on === 'publisher' ? 'buddy' : 'me' },
     } : null;
     return {
       active: Boolean(w),
@@ -938,24 +938,28 @@ class Controller extends EventEmitter {
     const w = this.watch;
     if (!w) return null;
     const position = w.playing ? w.position + (Date.now() - w.posAt) / 1000 : w.position;
-    return {
+    const pub = {
       party: w.party,
-      video: { id: w.video.id, name: w.video.name, on: w.video.where === 'me' ? 'publisher' : 'peer' },
+      video: { id: w.video.id, name: w.video.name, on: w.video.where === 'stream' ? 'stream' : w.video.where === 'me' ? 'publisher' : 'peer' },
       version: w.version,
       playing: w.playing,
       position: Math.max(0, position),
       leader: w.leader,
       by: this.cfg.nickname,
     };
+    if (w.video.where === 'stream' && w.video.streamUrl) pub.video.streamUrl = w.video.streamUrl;
+    return pub;
   }
 
-  /** Start watching a video together; where is 'me' (our folder) or 'buddy' (theirs). */
-  async watchStart(where, id, name) {
-    if (!/^[0-9a-f]{24}$/.test(String(id)) || (where !== 'me' && where !== 'buddy')) throw new Error('Pick a video first');
+  /** Start watching a video together; where is 'me' (our folder), 'buddy' (theirs), or 'stream'. */
+  async watchStart(where, id, name, streamUrl) {
+    if (!/^[0-9a-f]{24}$/.test(String(id)) || (where !== 'me' && where !== 'buddy' && where !== 'stream')) throw new Error('Pick a video first');
     if (where === 'me' && !(await this.videos.lookup(id))) throw new Error("That video isn't in your videos folder any more");
+    const video = { id, name: String(name || ''), where };
+    if (where === 'stream' && streamUrl) video.streamUrl = streamUrl;
     this.watch = {
       party: crypto.randomBytes(6).toString('hex'),
-      video: { id, name: String(name || ''), where },
+      video,
       version: 1, playing: false, position: 0, posAt: Date.now(), leader: true,
     };
     this.together = false;
@@ -970,9 +974,12 @@ class Controller extends EventEmitter {
   async watchJoin() {
     const bw = this.buddyWatch;
     if (!bw || !bw.leader) throw new Error(`${this.buddyName()} isn't watching anything right now`);
+    const where = bw.video.on === 'stream' ? 'stream' : bw.video.on === 'publisher' ? 'buddy' : 'me';
+    const video = { id: bw.video.id, name: bw.video.name, where };
+    if (where === 'stream' && bw.video.streamUrl) video.streamUrl = bw.video.streamUrl;
     this.watch = {
       party: bw.party,
-      video: { id: bw.video.id, name: bw.video.name, where: bw.video.on === 'publisher' ? 'buddy' : 'me' },
+      video,
       version: bw.version, playing: bw.playing, position: bw.position, posAt: Date.now(), leader: false,
     };
     this.together = true;

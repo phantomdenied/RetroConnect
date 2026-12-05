@@ -172,7 +172,7 @@ function render() {
   if (view !== 'videos' && vid.current && !(S.watch && S.watch.active)) pauseVideo();
   const activeDls = get.state ? get.state.downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length : 0;
   $('#nav-get').textContent = activeDls ? `Get games (${activeDls})` : 'Get games';
-  for (const v of ['games', 'friend', 'get', 'files', 'videos', 'patcher', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of ['games', 'friend', 'get', 'files', 'videos', 'patcher', 'vyla', 'buddy', 'retroarch', 'settings']) $(`#view-${v}`).hidden = v !== view;
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'games') renderGames();
   if (view === 'friend') renderFriend();
@@ -180,6 +180,7 @@ function render() {
   if (view === 'files') renderFiles();
   if (view === 'videos') renderVideos();
   if (view === 'patcher') renderPatcher();
+  if (view === 'vyla') renderVyla();
   if (view === 'buddy') renderConnect();
   if (view === 'settings') renderSettings();
   if (view === 'retroarch') renderRetroArch();
@@ -2116,7 +2117,7 @@ function renderVideoBar() {
   if (w.active && w.together) status = `👥 Watching together with ${name}. Play, pause and skipping happen for both of you.`;
   else if (w.active && w.leader) status = `👥 Waiting for ${name} to join. They got an invite.`;
   else if (w.active) status = `👥 Joining ${name}…`;
-  else status = c.where === 'buddy' ? `Streaming from ${name}'s PC` : 'From your videos folder';
+  else status = c.where === 'stream' ? 'Streaming online' : c.where === 'buddy' ? `Streaming from ${name}'s PC` : 'From your videos folder';
   const info = vid.info[`${c.where}:${c.id}`] || {};
   let problem = null;
   if (useMpv) {
@@ -2914,6 +2915,213 @@ async function boot() {
   if (S.server.error) addLog({ message: S.server.error, level: 'error', at: Date.now() });
   rc.getState().then(onGetGames).catch(() => {}); // downloads carried over from last time show in the nav
   await loadLibrary().catch((err) => toast(err.message, 'error'));
+
+  // --- Streaming wiring ---
+  rc.onVylaStatus((s) => { vylaState = s; });
+  rc.vylaStatus().then((s) => { vylaState = s; }).catch(() => {});
+  $('#vyla-search-btn').addEventListener('click', vylaDoSearch);
+  $('#vyla-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') vylaDoSearch(); });
+}
+
+// ===== Streaming (Vyla) ======================================================
+
+let vylaState = { installed: false, running: false, hasTmdb: false };
+let vylaTrending = null;
+let vylaSearchResults = null;
+let vylaLoading = false;
+let vylaDetail = null;
+
+function vylaDoSearch() {
+  const q = ($('#vyla-search').value || '').trim();
+  if (!q) { vylaSearchResults = null; renderVyla(); return; }
+  vylaLoading = true; renderVyla();
+  rc.vylaSearch(q).then((r) => {
+    vylaSearchResults = r.results;
+    vylaLoading = false;
+    renderVyla();
+  }).catch((e) => { vylaLoading = false; toast(e.message, 'error'); renderVyla(); });
+}
+
+function renderVyla() {
+  const grid = $('#vyla-grid');
+  if (!grid) return;
+
+  if (vylaDetail) { renderVylaDetail(grid); return; }
+
+  if (vylaLoading) { mount(grid, h('div', { class: 'vyla-loading' }, 'Loading...')); return; }
+
+  if (vylaSearchResults) {
+    mount(grid,
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' },
+        h('h3', { class: 'vyla-row-title' }, 'Search results'),
+        h('button', { class: 'btn small', onclick: () => { vylaSearchResults = null; $('#vyla-search').value = ''; renderVyla(); } }, 'Clear')),
+      vylaSearchResults.length
+        ? h('div', { class: 'vyla-posters' }, ...vylaSearchResults.map(vylaCard))
+        : h('p', { class: 'muted' }, 'No results.'));
+    return;
+  }
+
+  if (!vylaTrending) {
+    vylaLoading = true;
+    mount(grid, h('div', { class: 'vyla-loading' }, 'Loading trending...'));
+    rc.vylaTrending().then((t) => {
+      vylaTrending = t;
+      vylaLoading = false;
+      renderVyla();
+    }).catch((e) => {
+      vylaLoading = false;
+      mount(grid, h('p', { class: 'muted' }, e.message || 'Could not load trending.'));
+    });
+    return;
+  }
+
+  mount(grid,
+    h('h3', { class: 'vyla-row-title' }, 'Trending Movies'),
+    h('div', { class: 'vyla-posters' }, ...vylaTrending.movies.map(vylaCard)),
+    h('h3', { class: 'vyla-row-title' }, 'Trending TV Shows'),
+    h('div', { class: 'vyla-posters' }, ...vylaTrending.tv.map(vylaCard)));
+}
+
+function vylaCard(item) {
+  return h('div', { class: 'vyla-card', onclick: () => openVylaDetail(item) },
+    item.poster
+      ? h('img', { src: item.poster, alt: item.title, loading: 'lazy' })
+      : h('div', { style: 'width:100%;aspect-ratio:2/3;background:var(--panel-2);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)' }, 'No poster'),
+    h('div', { class: 'vc-info' },
+      h('div', { class: 'vc-title' }, item.title),
+      h('div', { class: 'vc-sub' }, [item.year, item.rating ? `★ ${item.rating}` : ''].filter(Boolean).join(' · '))));
+}
+
+function openVylaDetail(item) {
+  vylaDetail = { id: item.id, type: item.type, data: null, episodes: null, season: 1, loadingStreams: false };
+  renderVyla();
+  rc.vylaDetails(item.id, item.type).then((d) => {
+    vylaDetail.data = d;
+    renderVyla();
+  }).catch((e) => toast(e.message, 'error'));
+}
+
+function closeVylaDetail() {
+  vylaDetail = null;
+  renderVyla();
+}
+
+function renderVylaDetail(grid) {
+  const d = vylaDetail;
+  if (!d.data) { mount(grid, h('div', { class: 'vyla-loading' }, 'Loading details...')); return; }
+  const info = d.data;
+  const isTV = d.type === 'tv';
+
+  const actions = [];
+  if (!isTV) {
+    actions.push(h('button', { class: 'btn primary', disabled: d.loadingStreams, onclick: () => vylaPlay(d.id, d.type) }, d.loadingStreams ? 'Finding streams...' : 'Play'));
+    actions.push(h('button', { class: 'btn', disabled: d.loadingStreams, onclick: () => vylaDownload(d.id) }, 'Download'));
+  }
+  if (!isTV && S.buddy && S.buddy.status === 'online') {
+    actions.push(h('button', { class: 'btn cyan', disabled: d.loadingStreams, onclick: () => vylaWatchTogether(d.id, info.title) }, 'Watch together'));
+  }
+
+  const nodes = [
+    h('div', { class: 'vyla-detail' },
+      h('button', { class: 'btn small', onclick: closeVylaDetail, style: 'margin-bottom:12px' }, '← Back'),
+      h('div', { class: 'vd-top' },
+        h('div', { class: 'vd-poster' }, info.poster ? h('img', { src: info.poster }) : null),
+        h('div', { class: 'vd-meta' },
+          h('h2', {}, info.title),
+          h('div', { class: 'vd-tags' }, [info.year, info.genres.join(', '), info.runtime ? `${info.runtime} min` : ''].filter(Boolean).join(' · ')),
+          info.overview ? h('div', { class: 'vd-overview' }, info.overview) : null,
+          h('div', { class: 'vd-actions' }, ...actions)))),
+  ];
+
+  if (isTV && info.seasons && info.seasons.length) {
+    const seasonSelect = h('select', { class: 'input', onchange: (e) => loadVylaEpisodes(d.id, Number(e.target.value)) },
+      ...info.seasons.map((s) => h('option', { value: s.number, selected: s.number === d.season }, `Season ${s.number} (${s.episodes} ep)`)));
+    nodes.push(h('div', { class: 'vyla-seasons', style: 'padding:0 16px' }, seasonSelect));
+
+    if (d.episodes) {
+      const epNodes = d.episodes.map((ep) =>
+        h('div', { class: 'vyla-ep', onclick: () => vylaPlay(d.id, 'tv', d.season, ep.number) },
+          h('span', { class: 'ep-num' }, String(ep.number)),
+          ep.still ? h('img', { src: ep.still, loading: 'lazy' }) : null,
+          h('span', { class: 'ep-name' }, ep.name),
+          S.buddy && S.buddy.status === 'online'
+            ? h('button', { class: 'btn small cyan', onclick: (e) => { e.stopPropagation(); vylaWatchTogether(d.id, `${info.title} S${d.season}E${ep.number}`, d.season, ep.number); } }, '👥')
+            : null,
+          h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); vylaDownload(d.id, d.season, ep.number); } }, '↓')));
+      nodes.push(h('div', { class: 'vyla-episodes', style: 'padding:0 16px 16px' }, ...epNodes));
+    } else {
+      nodes.push(h('div', { class: 'vyla-loading' }, 'Loading episodes...'));
+      loadVylaEpisodes(d.id, d.season);
+    }
+  }
+
+  mount(grid, ...nodes);
+}
+
+function loadVylaEpisodes(tmdbId, season) {
+  if (!vylaDetail) return;
+  vylaDetail.season = season;
+  vylaDetail.episodes = null;
+  renderVyla();
+  rc.vylaEpisodes(tmdbId, season).then((eps) => {
+    if (vylaDetail && vylaDetail.id === tmdbId) { vylaDetail.episodes = eps; renderVyla(); }
+  }).catch((e) => toast(e.message, 'error'));
+}
+
+async function vylaResolveStream(tmdbId, title, season, episode) {
+  const data = await rc.vylaStreams(tmdbId, season || null, episode || null);
+  const streams = data.streams || data.results || [];
+  if (!streams.length) throw new Error('No streams found. Try again later.');
+  const best = streams[0];
+  const streamUrl = best.playlist || best.url;
+  if (!streamUrl) throw new Error('No playable stream found.');
+  const streamId = await rc.streamRegister(streamUrl, title);
+  return { streamId, streamUrl, provider: best.provider || 'source' };
+}
+
+function vylaPlay(tmdbId, type, season, episode) {
+  if (!vylaDetail) return;
+  vylaDetail.loadingStreams = true;
+  renderVyla();
+  const title = vylaDetail.data ? vylaDetail.data.title : '';
+  vylaResolveStream(tmdbId, title, season, episode).then(({ streamId, provider }) => {
+    if (vylaDetail) vylaDetail.loadingStreams = false;
+    toast(`Playing from ${provider}...`);
+    view = 'videos';
+    render();
+    openVideo('stream', streamId, title);
+  }).catch((e) => {
+    if (vylaDetail) vylaDetail.loadingStreams = false;
+    toast(e.message, 'error');
+    renderVyla();
+  });
+}
+
+function vylaDownload(tmdbId, season, episode) {
+  toast('Finding download links...');
+  rc.vylaDownloads(tmdbId, season || null, episode || null).then((downloads) => {
+    if (!downloads.length) { toast('No downloads available.', 'error'); return; }
+    const best = downloads[0];
+    if (best.url) {
+      rc.openUrl(best.url);
+      toast(`Download started from ${best.source || 'source'}.`);
+    } else {
+      toast('No download link found.', 'error');
+    }
+  }).catch((e) => toast(e.message, 'error'));
+}
+
+function vylaWatchTogether(tmdbId, title, season, episode) {
+  toast('Finding stream for watch together...');
+  vylaResolveStream(tmdbId, title, season, episode).then(({ streamId }) => {
+    act(async () => {
+      await rc.streamWatchStart(streamId, title);
+      view = 'videos';
+      render();
+      openVideo('stream', streamId, title, { autoplay: false });
+      await rc.watchUpdate({ playing: false, position: 0, action: true });
+    }, { success: `Invited ${buddyName()} to stream ${title}. Press play once they've joined.` });
+  }).catch((e) => toast(e.message, 'error'));
 }
 
 boot();

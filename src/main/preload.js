@@ -129,4 +129,17 @@ contextBridge.exposeInMainWorld('rc', {
   onLog: on('log'),
   onProgress: on('progress'),
   onInvite: on('invite'),
+
+  // --- Streaming ---
+  vylaStatus: () => call('vyla:status'),
+  vylaTrending: () => call('vyla:trending'),
+  vylaSearch: (q) => call('vyla:search', q),
+  vylaDetails: (id, type) => call('vyla:details', id, type),
+  vylaEpisodes: (id, season) => call('vyla:episodes', id, season),
+  vylaStreams: (id, s, e) => call('vyla:streams', id, s, e),
+  vylaDownloads: (id, s, e) => call('vyla:downloads', id, s, e),
+  vylaStopPlayer: () => call('vyla:stopPlayer'),
+  onVylaStatus: on('vylaStatus'),
+  streamRegister: (url, title) => call('stream:register', url, title),
+  streamWatchStart: (streamId, name) => call('stream:watchStart', streamId, name),
 });

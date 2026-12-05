@@ -16,12 +16,15 @@ const config = require('./config');
 const { PlayerWindow, tmpDirFor } = require('./player-window');
 const { SiteBrowser } = require('./site-browser');
 const { DiscordPresence } = require('./discord-presence');
+const { VylaManager } = require('./vyla');
 
 let win = null;
 let controller = null;
 let player = null; // the mpv video player, drawn inside the window
 let siteBrowser = null; // the Get games site window, made when first needed
 let presence = null; // Discord "Playing ..." status
+let vyla = null;
+const streamUrls = new Map();
 let logFile = null;
 
 /** Append to <data>/logs/main.log (kept under ~1 MB) so problems can be looked into afterwards. */
@@ -37,6 +40,12 @@ function fileLog(message) {
 /** Short, non-reversible tag for a secret, so logs can tell two keys apart without containing them. */
 function fingerprint(secret) {
   return secret ? require('crypto').createHash('sha256').update(String(secret)).digest('hex').slice(0, 8) : '(none)';
+}
+
+function registerStream(url, title) {
+  const id = require('crypto').createHash('sha256').update(url).digest('hex').slice(0, 24);
+  streamUrls.set(id, { url, type: 'video/mp4', title: title || '' });
+  return id;
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -203,9 +212,33 @@ function wireIpc() {
     return true;
   });
   handle('watch:start', (where, id, name) => controller.watchStart(String(where), String(id), String(name || '')));
-  handle('watch:join', () => controller.watchJoin());
+  handle('watch:join', async () => {
+    const r = await controller.watchJoin();
+    if (r.video && r.video.where === 'stream' && controller.watch && controller.watch.video.streamUrl) {
+      registerStream(controller.watch.video.streamUrl, controller.watch.video.name);
+    }
+    return r;
+  });
   handle('watch:leave', () => controller.watchLeave());
   handle('watch:update', (u) => controller.watchUpdate(u || {}));
+
+  // --- Streaming ---
+  handle('vyla:status', () => vyla.status());
+  handle('vyla:trending', () => vyla.trending());
+  handle('vyla:search', (q) => vyla.search(String(q || '')));
+  handle('vyla:details', (id, type) => vyla.details(Number(id), String(type)));
+  handle('vyla:episodes', (id, season) => vyla.episodes(Number(id), Number(season)));
+  handle('vyla:streams', (id, s, e) => vyla.streams(Number(id), s != null ? Number(s) : null, e != null ? Number(e) : null));
+  handle('vyla:downloads', (id, s, e) => vyla.downloads(Number(id), s != null ? Number(s) : null, e != null ? Number(e) : null));
+  handle('vyla:stopPlayer', () => { vyla.stopPlayer(); return true; });
+  handle('stream:register', (url, title) => registerStream(String(url), String(title || '')));
+  handle('stream:watchStart', async (streamId, name) => {
+    const id = String(streamId);
+    if (!/^[0-9a-f]{24}$/.test(id)) throw new Error('Invalid stream id');
+    const entry = streamUrls.get(id);
+    const streamUrl = entry ? entry.url : null;
+    return controller.watchStart('stream', id, String(name || ''), streamUrl);
+  });
   handle('dialog:folder', async (title, defaultPath) => {
     const r = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
     return r.canceled ? null : r.filePaths[0];
@@ -349,7 +382,9 @@ app.whenReady().then(async () => {
       ? path.join(process.env.LOCALAPPDATA, 'RetroConnect', 'catalogs')
       : path.join(dataDir, 'catalogs'),
   });
-  player = new PlayerWindow({ getWin: () => win, send, controller, tmpDir: tmpDirFor(dataDir), dataDir, log: fileLog });
+  player = new PlayerWindow({ getWin: () => win, send, controller, tmpDir: tmpDirFor(dataDir), dataDir, log: fileLog, streamUrls });
+  vyla = new VylaManager(dataDir, fileLog);
+  vyla.on('status', (s) => send('vylaStatus', s));
   wireIpc();
   player.wire(handle);
   wireController();
@@ -379,6 +414,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', async () => {
+  if (vyla) vyla.stopPlayer();
   if (player) player.dispose();
   if (presence) presence.shutdown();
   if (controller) await controller.dispose();
@@ -407,6 +443,21 @@ async function serveVideo(req) {
       if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
       const body = size ? Readable.toWeb(fs.createReadStream(v.path, { start, end })) : null;
       return new Response(body, { status: range ? 206 : 200, headers });
+    }
+    if (url.hostname === 'stream') {
+      const entry = streamUrls.get(id);
+      if (!entry) return new Response('', { status: 404 });
+      const http = entry.url.startsWith('https') ? require('https') : require('http');
+      const headers = {};
+      if (rangeHeader) headers['Range'] = rangeHeader;
+      return new Promise((resolve) => {
+        http.get(entry.url, { headers, timeout: 15000 }, (res) => {
+          const h = { 'Accept-Ranges': 'bytes' };
+          for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) if (res.headers[k]) h[k] = res.headers[k];
+          if (!h['content-type']) h['Content-Type'] = entry.type;
+          resolve(new Response(Readable.toWeb(res), { status: res.statusCode, headers: h }));
+        }).on('error', (e) => resolve(new Response(e.message, { status: 502 })));
+      });
     }
     if (url.hostname === 'buddy') {
       const res = await controller.client().open(`/files/video/${id}`, rangeHeader ? { Range: rangeHeader } : {});
