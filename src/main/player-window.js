@@ -192,7 +192,11 @@ class PlayerWindow {
       if (!/^[0-9a-f]{24}$/.test(String(id))) throw new Error('Bad stream id');
       const entry = this.streamUrls && this.streamUrls.get(id);
       if (!entry) throw new Error('Stream not registered — resolve it first');
-      src = { url: entry.url };
+      const mpvHeaders = [];
+      if (entry.headers) {
+        for (const [k, v] of Object.entries(entry.headers)) mpvHeaders.push(`${k}: ${v}`);
+      }
+      src = { url: entry.url, ...(mpvHeaders.length ? { headers: mpvHeaders } : {}) };
     } else {
       const cfg = this.controller.cfg;
       if (!cfg.peerAddress || !cfg.sharedSecret) throw new Error('Not connected to your buddy');

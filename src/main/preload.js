@@ -140,6 +140,8 @@ contextBridge.exposeInMainWorld('rc', {
   vylaDownloads: (id, s, e) => call('vyla:downloads', id, s, e),
   vylaStopPlayer: () => call('vyla:stopPlayer'),
   onVylaStatus: on('vylaStatus'),
-  streamRegister: (url, title) => call('stream:register', url, title),
+  onVylaStream: on('vylaStream'),
+  onVylaStreamsDone: on('vylaStreamsDone'),
+  streamRegister: (url, title, headers) => call('stream:register', url, title, headers),
   streamWatchStart: (streamId, name) => call('stream:watchStart', streamId, name),
 });

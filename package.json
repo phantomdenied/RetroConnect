@@ -1,7 +1,7 @@
 {
   "name": "retroconnect",
   "productName": "RetroConnect",
-  "version": "0.9.1",
+  "version": "0.9.4",
   "description": "Play RetroArch netplay with a friend: the host's exact core and ROM are synced to the guest automatically.",
   "main": "src/main/main.js",
   "author": {
@@ -33,6 +33,7 @@
     "productName": "RetroConnect",
     "files": [
       "src/**/*",
+      "vendor/**/*",
       "package.json",
       "!node_modules/koffi/build/koffi/!(win32_x64)/**",
       "!node_modules/koffi/src/**",
@@ -60,7 +61,8 @@
     },
     "asarUnpack": [
       "node_modules/7zip-bin/**",
-      "node_modules/koffi/**"
+      "node_modules/koffi/**",
+      "vendor/vyla-sdk/**"
     ],
     "extraResources": [
       {

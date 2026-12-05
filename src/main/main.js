@@ -42,9 +42,9 @@ function fingerprint(secret) {
   return secret ? require('crypto').createHash('sha256').update(String(secret)).digest('hex').slice(0, 8) : '(none)';
 }
 
-function registerStream(url, title) {
+function registerStream(url, title, headers) {
   const id = require('crypto').createHash('sha256').update(url).digest('hex').slice(0, 24);
-  streamUrls.set(id, { url, type: 'video/mp4', title: title || '' });
+  streamUrls.set(id, { url, type: 'video/mp4', title: title || '', headers: headers || {} });
   return id;
 }
 
@@ -232,10 +232,18 @@ function wireIpc() {
   handle('vyla:search', (q) => vyla.search(String(q || '')));
   handle('vyla:details', (id, type) => vyla.details(Number(id), String(type)));
   handle('vyla:episodes', (id, season) => vyla.episodes(Number(id), Number(season)));
-  handle('vyla:streams', (id, s, e) => vyla.streams(Number(id), s != null ? Number(s) : null, e != null ? Number(e) : null));
+  handle('vyla:streams', (id, s, e) => {
+    vyla.streamSearch(
+      Number(id),
+      s != null ? Number(s) : null,
+      e != null ? Number(e) : null,
+      (stream) => send('vylaStream', stream),
+    ).then(() => send('vylaStreamsDone')).catch(() => send('vylaStreamsDone'));
+    return true;
+  });
   handle('vyla:downloads', (id, s, e) => vyla.downloads(Number(id), s != null ? Number(s) : null, e != null ? Number(e) : null));
   handle('vyla:stopPlayer', () => { vyla.stopPlayer(); return true; });
-  handle('stream:register', (url, title) => registerStream(String(url), String(title || '')));
+  handle('stream:register', (url, title, headers) => registerStream(String(url), String(title || ''), headers));
   handle('stream:watchStart', async (streamId, name) => {
     const id = String(streamId);
     if (!/^[0-9a-f]{24}$/.test(id)) throw new Error('Invalid stream id');
@@ -454,6 +462,7 @@ async function serveVideo(req) {
       if (!entry) return new Response('', { status: 404 });
       const http = entry.url.startsWith('https') ? require('https') : require('http');
       const headers = {};
+      if (entry.headers) Object.assign(headers, entry.headers);
       if (rangeHeader) headers['Range'] = rangeHeader;
       return new Promise((resolve) => {
         http.get(entry.url, { headers, timeout: 15000 }, (res) => {

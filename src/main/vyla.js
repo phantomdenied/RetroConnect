@@ -1,15 +1,12 @@
 'use strict';
-const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
-const net = require('net');
+const { pathToFileURL } = require('url');
 const https = require('https');
 const EventEmitter = require('events');
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
-const PLAYER_PORT = 3000;
-const MAX_RESTARTS = 5;
-const STABLE_MS = 60000;
+const ANIME_ONLY_KEYS = new Set(['123anime', 'anikoto', 'animeparadise', 'anizone', 'anilight', 'anv', 'kickassanime', 'mynimeku', 'reanime', 'toonix']);
 
 function httpGet(url) {
   return new Promise((resolve, reject) => {
@@ -29,42 +26,15 @@ function httpGet(url) {
   });
 }
 
-function portInUse(port) {
-  return new Promise((resolve) => {
-    const s = new net.Socket();
-    s.setTimeout(500);
-    s.once('connect', () => { s.destroy(); resolve(true); });
-    s.once('error', () => resolve(false));
-    s.once('timeout', () => { s.destroy(); resolve(false); });
-    s.connect(port, '127.0.0.1');
-  });
-}
-
-function waitForPort(port, ms = 60000) {
-  return new Promise((resolve, reject) => {
-    const t0 = Date.now();
-    const poll = async () => {
-      if (Date.now() - t0 > ms) return reject(new Error(`Timeout waiting for port ${port}`));
-      if (await portInUse(port)) return resolve();
-      setTimeout(poll, 150);
-    };
-    poll();
-  });
-}
-
 class VylaManager extends EventEmitter {
   constructor(dataDir, log) {
     super();
     this.dataDir = dataDir;
     this.vylaDir = path.join(dataDir, 'vyla');
     this.log = log || (() => {});
-    this.proc = null;
-    this.restartCount = 0;
-    this.stableTimer = null;
-    this.stopping = false;
-    this.running = false;
-    this.logsDir = path.join(this.vylaDir, 'logs');
     this.tmdbKey = null;
+    this.sdk = null;
+    this._sdkPromise = null;
     this._loadKey();
   }
 
@@ -83,15 +53,45 @@ class VylaManager extends EventEmitter {
   }
 
   setKey(key) {
-    if (key && typeof key === 'string' && key.trim()) this.tmdbKey = key.trim();
+    if (key && typeof key === 'string' && key.trim()) {
+      this.tmdbKey = key.trim();
+      if (this.sdk) this.sdk.tmdbApiKey = this.tmdbKey;
+    }
+  }
+
+  _sdkPath() {
+    const appRoot = path.join(__dirname, '..', '..');
+    const packed = path.join(appRoot, 'vendor', 'vyla-sdk', 'src', 'sdk.js');
+    if (fs.existsSync(packed)) return packed;
+    const unpacked = packed.replace('app.asar', 'app.asar.unpacked');
+    return unpacked;
   }
 
   installed() {
-    return fs.existsSync(path.join(this.vylaDir, 'player', 'server.js'));
+    return fs.existsSync(this._sdkPath());
   }
 
   status() {
-    return { installed: this.installed(), running: this.running, hasTmdb: !!this.tmdbKey };
+    return { installed: this.installed(), running: !!this.sdk, hasTmdb: !!this.tmdbKey };
+  }
+
+  async _ensureSdk() {
+    if (this.sdk) return;
+    if (this._sdkPromise) return this._sdkPromise;
+    this._sdkPromise = (async () => {
+      const sdkFile = this._sdkPath();
+      if (!fs.existsSync(sdkFile)) throw new Error('Vyla streaming SDK not found');
+      const mod = await import(pathToFileURL(sdkFile).href);
+      this.sdk = new mod.default({ tmdbApiKey: this.tmdbKey });
+      this.log('vyla: SDK loaded');
+      this.emit('status', this.status());
+    })();
+    try {
+      await this._sdkPromise;
+    } catch (err) {
+      this._sdkPromise = null;
+      throw err;
+    }
   }
 
   // --- TMDB browse / search ---
@@ -146,84 +146,57 @@ class VylaManager extends EventEmitter {
     }));
   }
 
-  // --- Player service (streams + downloads) ---
+  // --- Stream resolution (uses SDK directly) ---
 
-  async startPlayer() {
-    if (this.running) return;
-    if (!this.installed()) throw new Error('Vyla player is not installed');
-    this.stopping = false;
-    fs.mkdirSync(this.logsDir, { recursive: true });
-    if (await portInUse(PLAYER_PORT)) throw new Error(`Port ${PLAYER_PORT} already in use`);
+  async streamSearch(tmdbId, season, episode, onResult) {
+    await this._ensureSdk();
+    let sources = this.sdk.getSources(true);
+    if (!season) {
+      sources = sources.filter((s) => !ANIME_ONLY_KEYS.has(s.key) && !s.animeOnly);
+    } else {
+      sources = sources.filter((s) => s.key !== 'lmscript');
+    }
 
-    const cfg = {};
-    try { Object.assign(cfg, JSON.parse(fs.readFileSync(path.join(this.vylaDir, 'config', 'env.json'), 'utf8')).player || {}); } catch {}
-    const env = { ...process.env, PORT: String(PLAYER_PORT) };
-    if (this.tmdbKey) env.TMDB_API_KEY = this.tmdbKey;
+    await Promise.allSettled(
+      sources.map(async (src) => {
+        try {
+          const data = await this.sdk.getStream(src.key, String(tmdbId),
+            season != null ? String(season) : null,
+            episode != null ? String(episode) : null);
+          if (!data || !data.url) return;
 
-    const serviceDir = path.join(this.vylaDir, 'player');
-    const child = spawn('node', [path.join(serviceDir, 'server.js')], {
-      cwd: serviceDir, env, stdio: ['ignore', 'pipe', 'pipe'], shell: false,
-    });
-    this.proc = child;
-    child.stdout.on('data', (d) => this._logFile('player', `STDOUT: ${d.toString().trim()}`));
-    child.stderr.on('data', (d) => this._logFile('player', `STDERR: ${d.toString().trim()}`));
-    child.on('exit', (code, sig) => {
-      this._logFile('player', `EXITED: code=${code} signal=${sig}`);
-      this.proc = null;
-      if (this.stableTimer) { clearTimeout(this.stableTimer); this.stableTimer = null; }
-      if (!this.stopping) {
-        this.restartCount++;
-        if (this.restartCount > MAX_RESTARTS) {
-          this.running = false;
-          this.emit('status', this.status());
-          return;
-        }
-        setTimeout(() => { if (!this.stopping) this.startPlayer().catch(() => {}); }, 1500);
-      }
-    });
-    this.stableTimer = setTimeout(() => { this.restartCount = 0; }, STABLE_MS);
-    await waitForPort(PLAYER_PORT);
-    this.running = true;
-    this.log('vyla: player running on port ' + PLAYER_PORT);
-    this.emit('status', this.status());
-  }
+          const all = Array.isArray(data.allUrls) && data.allUrls.length
+            ? data.allUrls : [data];
 
-  async streams(tmdbId, season, episode) {
-    await this._ensurePlayer();
-    const qs = [`tmdbId=${tmdbId}`];
-    if (season != null) qs.push(`season=${season}`);
-    if (episode != null) qs.push(`episode=${episode}`);
-    const data = await httpJsonLocal(`http://127.0.0.1:${PLAYER_PORT}/api/streams?${qs.join('&')}`);
-    return data;
+          for (const item of all) {
+            const url = item.url || data.url;
+            if (!url) continue;
+            onResult({
+              provider: src.key,
+              label: item.label || item.server || src.label || src.key,
+              url,
+              type: item.type || data.type || 'direct',
+              headers: item.headers || data.headers || {},
+              quality: item.quality || data.quality || null,
+            });
+          }
+        } catch {}
+      })
+    );
   }
 
   async downloads(tmdbId, season, episode) {
-    await this._ensurePlayer();
-    const qs = [`tmdbId=${tmdbId}`];
-    if (season != null) qs.push(`season=${season}`);
-    if (episode != null) qs.push(`episode=${episode}`);
-    const data = await httpJsonLocal(`http://127.0.0.1:${PLAYER_PORT}/api/downloads?${qs.join('&')}`);
-    return data.downloads || [];
-  }
-
-  async _ensurePlayer() {
-    if (!this.running) await this.startPlayer();
+    await this._ensureSdk();
+    const list = await this.sdk.getDownloads(
+      String(tmdbId),
+      season != null ? String(season) : null,
+      episode != null ? String(episode) : null,
+    );
+    return list || [];
   }
 
   stopPlayer() {
-    this.stopping = true;
-    if (this.stableTimer) { clearTimeout(this.stableTimer); this.stableTimer = null; }
-    if (this.proc) { try { this.proc.kill('SIGTERM'); } catch {} }
-    this.proc = null;
-    this.running = false;
-    this.emit('status', this.status());
-  }
-
-  _logFile(name, line) {
-    try {
-      const p = path.join(this.logsDir, `${name}.log`);
-      fs.appendFile(p, `[${new Date().toISOString()}] ${line}\n`, 'utf8', () => {});
-    } catch {}
+    // no-op — SDK runs in-process, nothing to stop
   }
 }
 
@@ -240,19 +213,4 @@ function simplify(r) {
   };
 }
 
-function httpJsonLocal(url) {
-  const http = require('http');
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, { timeout: 120000 }, (res) => {
-      let body = '';
-      res.on('data', (c) => { body += c; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(body)); } catch { reject(new Error('Bad JSON from player')); }
-      });
-    });
-    req.on('error', reject);
-    req.on('timeout', () => { req.destroy(); reject(new Error('Player timeout')); });
-  });
-}
-
-module.exports = { VylaManager, PLAYER_PORT };
+module.exports = { VylaManager };
