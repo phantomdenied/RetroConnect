@@ -12,6 +12,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { Readable } = require('stream');
+const { fixUrl } = require('./sitefix');
 
 const STATUSES = new Set(['queued', 'downloading', 'paused', 'done', 'failed']);
 const KEEP_FINISHED = 200; // finished/failed entries kept in the list
@@ -34,8 +35,12 @@ class RomDownloads extends EventEmitter {
         this.items = saved.filter((x) => x && typeof x.url === 'string' && typeof x.dest === 'string' && STATUSES.has(x.status));
       }
     } catch { /* nothing saved yet */ }
-    // Anything that was downloading when the app closed carries on.
-    for (const it of this.items) if (it.status === 'downloading') it.status = 'queued';
+    for (const it of this.items) {
+      // Anything that was downloading when the app closed carries on.
+      if (it.status === 'downloading') it.status = 'queued';
+      // Saved before a site moved its folders: Retry and Open in browser use the new place.
+      if (it.status !== 'done') it.url = fixUrl(it.url);
+    }
   }
 
   list() {
@@ -191,7 +196,7 @@ class RomDownloads extends EventEmitter {
         // check, a block) instead of the file. Never save that as the game.
         if (/^text\/html/i.test(res.headers.get('content-type') || '')) {
           if (res.body) await res.body.cancel().catch(() => {});
-          throw new Error("The site sent a web page instead of the game; it doesn't seem to allow downloads from apps. Use Open in browser to get it from the site.");
+          throw new Error("The site sent a web page instead of the game: the file has probably moved since the game list was made. Use Open in browser to look for it on the site.");
         }
         if (offset && res.status !== 206) offset = 0; // range not supported: start over
         const length = Number(res.headers.get('content-length'));

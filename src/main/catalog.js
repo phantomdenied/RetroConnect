@@ -20,6 +20,7 @@ const { pipeline } = require('stream/promises');
 const systems = require('./systems');
 const { isContentFile } = require('./library');
 const romtags = require('./romtags');
+const { fixUrl } = require('./sitefix');
 
 const REPO = 'https://github.com/crtgamers/dpanahub-rdm';
 const RAW = `${REPO}/raw/main/resources`;
@@ -449,7 +450,7 @@ class Catalogs {
       for (const r of this.open(id).prepare(sql).all(...args, offset + limit + 1)) rows.push({ ...r, source: id });
     }
     if (oneEach) {
-      // The same game in two lists: keep the better copy (LoLROMs last: it often won't send files to apps).
+      // The same game in two lists: keep the better copy (LoLROMs last: its list is older, so links are likelier to have moved).
       const best = new Map();
       for (const r of rows) {
         r.score += r.source === 'lolroms' ? 30 : 0;
@@ -491,7 +492,7 @@ class Catalogs {
     if (!this.installed(src.id)) throw new Error(`${src.label}'s list isn't downloaded`);
     const row = this.open(src.id).prepare('SELECT id, system, name, size, url, dir, collection FROM games WHERE id = ?').get(Number(id));
     if (!row) throw new Error("That game isn't in the list any more. Search again.");
-    return { ...row, source: src.id };
+    return { ...row, url: fixUrl(row.url), source: src.id };
   }
 
   /** Systems (keys) with at least one game in an installed list. */
