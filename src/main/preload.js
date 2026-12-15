@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('rc', {
   redeemInvite: (code, extra) => call('invite:redeem', code, extra),
   raSetupInfo: () => call('ra-setup:info'),
   raSetupApply: (opts) => call('ra-setup:apply', opts),
+  fixAudio: () => call('ra-setup:fix-audio'),
   raSetupCores: (names) => call('ra-setup:cores', names),
   updateCores: () => call('cores:update'),
   installBios: () => call('bios:install'),

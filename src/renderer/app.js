@@ -1143,6 +1143,13 @@ function renderSettings() {
             success: (r) => r.installed.length ? `Installed ${r.installed.length} BIOS file(s)` : 'All BIOS files are already installed',
           }),
         }, S.busy === 'Installing BIOS files' ? 'Installing BIOS…' : 'Install BIOS files'),
+        h('button', {
+          class: 'btn small',
+          disabled: Boolean(S.busy) || Boolean(S.hosting) || Boolean(S.playing),
+          onclick: () => act(() => rc.fixAudio(), {
+            success: 'Audio settings applied — threaded video, higher latency, flexible timing. Restart any running game to hear the difference.',
+          }),
+        }, 'Fix choppy audio'),
         h('span', { class: 'muted small' }, `Downloads the newest build of every installed core from libretro and installs any missing cores from your core map (like RetroArch's Online Updater). Old copies are kept as .old. When ${buddyName()} joins your games, they get your copy automatically. Install BIOS files downloads required BIOS for systems like PS2 and Saturn.`)),
       h('table', { class: 'cores' }, h('tbody', {}, coreRows.map(([ext, core]) => h('tr', {},
         h('td', {}, `.${ext}`),

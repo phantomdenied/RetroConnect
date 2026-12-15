@@ -135,6 +135,7 @@ function wireIpc() {
   handle('invite:redeem', (code, extra) => controller.redeemInvite(String(code || ''), extra || {}));
   handle('ra-setup:info', () => controller.retroarchSetupInfo());
   handle('ra-setup:apply', (opts) => controller.applyRetroArchSettings(opts || {}));
+  handle('ra-setup:fix-audio', () => controller.fixAudio());
   handle('cores:update', () => controller.updateCores());
   handle('bios:install', () => controller.installBios());
   handle('files:add', (paths) => controller.addToOutbox(Array.isArray(paths) ? paths.map(String) : []));

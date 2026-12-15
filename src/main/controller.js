@@ -1606,6 +1606,20 @@ class Controller extends EventEmitter {
     return r;
   }
 
+  async fixAudio() {
+    this.assertRetroArchClosed();
+    const changes = {
+      video_threaded: 'true',
+      audio_latency: '192',
+      audio_driver: 'wasapi',
+      audio_max_timing_skew: '0.100000',
+    };
+    const file = raSetup.configPath(config.retroarchCmd(this.cfg));
+    const r = await raSetup.applySettings(file, changes);
+    this.log('Applied audio fix settings to RetroArch');
+    return r;
+  }
+
   async installCores(coreNames) {
     return this.withBusy('Installing cores', () => this._installCores(coreNames));
   }
