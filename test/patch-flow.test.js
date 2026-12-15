@@ -42,8 +42,8 @@ async function setup(t) {
   const ra = path.join(root, 'RetroArch');
   write(path.join(ra, 'retroarch.exe'), '');
   write(path.join(ra, 'retroarch.cfg'), 'cheat_database_path = ":\\cheats"\nlibretro_info_path = ":\\info"\n');
-  write(path.join(ra, 'info', 'fceumm_libretro.info'), 'corename = "FCEUmm"\n');
-  write(path.join(root, 'cores', platforms.coreFilename('fceumm_libretro')), 'core');
+  write(path.join(ra, 'info', 'mesen_libretro.info'), 'corename = "Mesen"\n');
+  write(path.join(root, 'cores', platforms.coreFilename('mesen_libretro')), 'core');
   const launches = [];
   const launch = (cfg, role, core, rom, opts) => { launches.push({ role, rom, opts }); return Promise.resolve(0); };
   const c = new Controller({ dataDir: path.join(root, 'data'), pollMs: 60000, launch, fetchImpl: async () => { throw new Error('offline'); } });
@@ -121,7 +121,7 @@ test('cheats: database lookup, multiplayer copy, solo launch writes the game fil
   const l = launches.find((x) => x.role === 'solo');
   assert.ok(l);
   assert.equal(l.opts.overrides.apply_cheats_after_load, 'true');
-  const cht = fs.readFileSync(path.join(ra, 'cheats', 'FCEUmm', 'Contra.cht'), 'utf8');
+  const cht = fs.readFileSync(path.join(ra, 'cheats', 'Mesen', 'Contra.cht'), 'utf8');
   assert.match(cht, /cheat0_enable = true/);
   assert.match(cht, /cheat1_enable = true/);
 });

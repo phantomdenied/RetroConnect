@@ -60,7 +60,7 @@ test('library: a .cue / .m3u is one game; its tracks and discs are parts', async
     ['Big (USA) (Disc 1).cue', 'Big (USA) (Disc 1).bin', 'Big (USA) (Disc 2).cue', 'Big (USA) (Disc 2).bin']);
   // Core picked by folder, as before.
   assert.equal(config.coreForRom(config.defaults(), sonic.path), 'genesis_plus_gx_libretro');
-  assert.equal(config.coreForRom(config.defaults(), big.path), 'pcsx_rearmed_libretro');
+  assert.equal(config.coreForRom(config.defaults(), big.path), 'mednafen_psx_hw_libretro');
 });
 
 test('sync: joining a disc game copies every track; a missing track gets fetched later', async (t) => {

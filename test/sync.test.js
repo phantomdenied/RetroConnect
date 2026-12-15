@@ -241,7 +241,7 @@ test('config round trip and validation', () => {
   assert.equal(loaded.peerAddress, '100.64.0.2');
   assert.equal(loaded.syncPort, 6000);
   assert.equal(config.coreForExtension(loaded, '.SFC'), 'bsnes_libretro');
-  assert.equal(config.coreForExtension(loaded, 'nes'), 'fceumm_libretro');
+  assert.equal(config.coreForExtension(loaded, 'nes'), 'mesen_libretro');
   assert.throws(() => config.normalize({ connectionMode: 'carrier-pigeon' }), /Connection mode/);
   assert.throws(() => config.normalize({ syncPort: 55435 }), /must differ/);
   assert.equal(config.load(path.join(tmpdir(), 'missing.json')).connectionMode, 'direct');

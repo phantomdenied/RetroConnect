@@ -7,9 +7,9 @@ const systems = require('../src/main/systems');
 test('zipped ROMs get their core from the system folder name', () => {
   const cfg = config.defaults();
   const cases = {
-    'Nintendo - Nintendo Entertainment System/Contra (USA).zip': 'fceumm_libretro',
-    'Nintendo - Nintendo Entertainment System (Headerless)/Contra (USA).zip': 'fceumm_libretro',
-    'Nintendo - Nintendo Entertainment System - Hacks/x.zip': 'fceumm_libretro',
+    'Nintendo - Nintendo Entertainment System/Contra (USA).zip': 'mesen_libretro',
+    'Nintendo - Nintendo Entertainment System (Headerless)/Contra (USA).zip': 'mesen_libretro',
+    'Nintendo - Nintendo Entertainment System - Hacks/x.zip': 'mesen_libretro',
     'Nintendo - Super Nintendo Entertainment System/Super Metroid (USA).zip': 'snes9x_libretro',
     'Nintendo - Super Famicom/x.zip': 'snes9x_libretro',
     'Nintendo - Super Nintendo Entertainment System - Hacks/x.zip': 'snes9x_libretro',
@@ -24,7 +24,7 @@ test('zipped ROMs get their core from the system folder name', () => {
     'Atari - Lynx/x.zip': 'handy_libretro',
     'Atari - Jaguar/x.zip': 'virtualjaguar_libretro',
     'Commodore - Commodore 64/x.zip': 'vice_x64sc_libretro',
-    'PSX/Game (USA)/Game.cue': 'pcsx_rearmed_libretro', // deepest folder names no system: parent does
+    'PSX/Game (USA)/Game.cue': 'mednafen_psx_hw_libretro', // deepest folder names no system: parent does
     'GAMECUBE/x.rvz': 'dolphin_libretro',
     'SNES/x.zip': 'snes9x_libretro',
     'Genesis/x.zip': 'genesis_plus_gx_libretro',
@@ -37,7 +37,7 @@ test('zipped ROMs get their core from the system folder name', () => {
 test('without a system folder the extension decides, as before', () => {
   const cfg = config.defaults();
   assert.equal(config.coreForRom(cfg, 'z/zelda3.sfc'), 'snes9x_libretro');
-  assert.equal(config.coreForRom(cfg, 'mario.nes'), 'fceumm_libretro');
+  assert.equal(config.coreForRom(cfg, 'mario.nes'), 'mesen_libretro');
   assert.equal(config.coreForRom(cfg, 'stuff/sf2.zip'), 'fbneo_libretro');
   assert.equal(config.coreForRom(cfg, 'stuff/readme.txt'), null);
 });

@@ -79,7 +79,7 @@ async function coreDisplayName(infoDir, coreName) {
     const m = /^\s*corename\s*=\s*"([^"]*)"/m.exec(text);
     if (m) return m[1];
   } catch { /* no info file */ }
-  return { snes9x: 'Snes9x', fceumm: 'FCEUmm', nestopia: 'Nestopia', genesis_plus_gx: 'Genesis Plus GX', gambatte: 'Gambatte', mgba: 'mGBA', mupen64plus_next: 'Mupen64Plus-Next', pcsx_rearmed: 'PCSX-ReARMed', mednafen_pce_fast: 'Beetle PCE Fast' }[base] || base;
+  return { snes9x: 'Snes9x', fceumm: 'FCEUmm', mesen: 'Mesen', nestopia: 'Nestopia', genesis_plus_gx: 'Genesis Plus GX', gambatte: 'Gambatte', mgba: 'mGBA', mupen64plus_next: 'Mupen64Plus-Next', pcsx_rearmed: 'PCSX-ReARMed', mednafen_psx_hw: 'Beetle PSX HW', mednafen_pce_fast: 'Beetle PCE Fast' }[base] || base;
 }
 
 // ----- matching a ROM to its database entry ------------------------------------------

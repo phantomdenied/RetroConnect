@@ -13,7 +13,7 @@ const RELAY_SERVERS = ['nyc', 'madrid', 'saopaulo', 'singapore'];
 
 // File extension -> default core.
 const DEFAULT_CORE_MAP = {
-  nes: 'fceumm_libretro', fds: 'fceumm_libretro', unf: 'fceumm_libretro',
+  nes: 'mesen_libretro', fds: 'mesen_libretro', unf: 'mesen_libretro',
   sfc: 'snes9x_libretro', smc: 'snes9x_libretro',
   md: 'genesis_plus_gx_libretro', gen: 'genesis_plus_gx_libretro', smd: 'genesis_plus_gx_libretro',
   sms: 'genesis_plus_gx_libretro', gg: 'genesis_plus_gx_libretro',
@@ -23,7 +23,7 @@ const DEFAULT_CORE_MAP = {
   // Systems mostly recognised by folder name (see systems.js).
   '32x': 'picodrive_libretro', segacd: 'genesis_plus_gx_libretro',
   sgx: 'mednafen_supergrafx_libretro', lnx: 'handy_libretro', j64: 'virtualjaguar_libretro',
-  a78: 'prosystem_libretro', d64: 'vice_x64sc_libretro', psx: 'pcsx_rearmed_libretro',
+  a78: 'prosystem_libretro', d64: 'vice_x64sc_libretro', psx: 'mednafen_psx_hw_libretro',
   gcm: 'dolphin_libretro', wii: 'dolphin_libretro', nds: 'melonds_libretro',
   ps2: 'pcsx2_libretro', psp: 'ppsspp_libretro', dc: 'flycast_libretro', saturn: 'mednafen_saturn_libretro',
 };
@@ -108,6 +108,11 @@ function normalize(raw = {}) {
   const cfg = { ...base };
   for (const k of Object.keys(base)) if (raw[k] !== undefined) cfg[k] = raw[k];
   cfg.coreMap = { ...base.coreMap, ...(raw.coreMap || {}) };
+  // Migrate old default cores to better alternatives.
+  const UPGRADES = { fceumm_libretro: 'mesen_libretro', pcsx_rearmed_libretro: 'mednafen_psx_hw_libretro' };
+  for (const [k, v] of Object.entries(cfg.coreMap)) {
+    if (UPGRADES[v]) cfg.coreMap[k] = UPGRADES[v];
+  }
   if (typeof cfg.retroarchCommand === 'string') {
     cfg.retroarchCommand = cfg.retroarchCommand ? [cfg.retroarchCommand] : [];
   }
