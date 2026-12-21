@@ -3102,7 +3102,7 @@ function renderVylaDetail(grid) {
   ];
 
   if (isTV && info.seasons && info.seasons.length) {
-    const seasonSelect = h('select', { class: 'input', onchange: (e) => loadVylaEpisodes(d.id, Number(e.target.value)) },
+    const seasonSelect = h('select', { class: 'input', onchange: (e) => { loadVylaEpisodes(d.id, Number(e.target.value)); renderVyla(); } },
       ...info.seasons.map((s) => h('option', { value: s.number, selected: s.number === d.season }, `Season ${s.number} (${s.episodes} ep)`)));
     nodes.push(h('div', { class: 'vyla-seasons', style: 'padding:0 16px' }, seasonSelect));
 
@@ -3129,7 +3129,6 @@ function loadVylaEpisodes(tmdbId, season) {
   if (!vylaDetail) return;
   vylaDetail.season = season;
   vylaDetail.episodes = null;
-  renderVyla();
   rc.vylaEpisodes(tmdbId, season).then((eps) => {
     if (vylaDetail && vylaDetail.id === tmdbId) { vylaDetail.episodes = eps; renderVyla(); }
   }).catch((e) => toast(e.message, 'error'));

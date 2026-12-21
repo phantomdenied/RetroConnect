@@ -221,8 +221,10 @@ function recommendedSettings({ controllerKind = null, fullscreen = true, stickAs
     notification_show_autoconfig: 'true', // "Xbox controller configured" pop-up
     pause_nonactive: 'false', // netplay must keep running when the window isn't focused
     video_fullscreen: fullscreen ? 'true' : 'false',
-    audio_latency: '128',
+    video_threaded: 'true',
+    audio_latency: '192',
     audio_driver: 'wasapi',
+    audio_max_timing_skew: '0.100000',
   };
   if (controllerKind && KINDS[controllerKind]) s.input_joypad_driver = KINDS[controllerKind].driver;
   if (startSelectMenu) s.input_menu_toggle_gamepad_combo = MENU_COMBO_START_SELECT;
