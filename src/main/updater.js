@@ -3,8 +3,7 @@
 //
 // Built-in source: the repo's GitHub Releases (package.json
 // "retroconnect.githubRepo"). Pushing a tag like v0.7.2 makes the build
-// workflow publish a Release with the installer, and every copy of the app
-// sees it on its next check. The repo must be public for this to work.
+// workflow publish the installer. Stable builds ignore beta prereleases. The repo must be public for this to work.
 //
 // The update link can also point to any public JSON file instead:
 //
@@ -26,10 +25,39 @@ const { compareVersions } = require('./retroarch-installer');
 
 const GITHUB_LATEST = (repo) => `https://api.github.com/repos/${repo}/releases/latest`;
 
+const VERSION = /^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/;
+const channelFor = version => /-beta\.\d+$/.test(version) ? 'beta' : 'stable';
+
+function compareAppVersions(a, b) {
+  const [left, betaA] = a.split('-beta.');
+  const [right, betaB] = b.split('-beta.');
+  const base = compareVersions(left, right);
+  if (base || betaA === betaB) return base;
+  if (!betaA) return 1;
+  if (!betaB) return -1;
+  return Number(betaA) - Number(betaB);
+}
+
+// GitHub's latest endpoint intentionally excludes prereleases. For beta
+// users consider finished stable promotions too, but never drafts or RCs.
+function selectRelease(list) {
+  if (!Array.isArray(list)) throw new Error('Expected a list of releases');
+  const candidates = list.filter(rel => {
+    if (!rel || rel.draft || !rel.published_at) return false;
+    const v = String(rel.tag_name || '').replace(/^v/, '');
+    return VERSION.test(v) && Boolean(rel.prerelease) === (channelFor(v) === 'beta')
+      && rel.assets?.some(a => /setup.*\.exe$/i.test(a.name) && /^https:\/\//.test(a.browser_download_url));
+  });
+  const tag = rel => rel.tag_name.replace(/^v/, '');
+  candidates.sort((a, b) => compareAppVersions(tag(b), tag(a)));
+  if (!candidates.length) throw new Error('No published builds with an installer were found');
+  return candidates[0];
+}
+
 function validFeed(data) {
   if (!data || typeof data !== 'object') throw new Error('The update file isn\'t valid JSON');
   const version = String(data.version || '').trim().replace(/^v/, '');
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('The update file needs a "version" like "1.2.3"');
+  if (!VERSION.test(version)) throw new Error('The update file needs a "version" like "1.2.3"');
   const url = String(data.url || '').trim();
   if (!/^https:\/\//.test(url)) throw new Error('The update file needs an https "url" for the download');
   return { version, url, notes: data.notes ? String(data.notes).slice(0, 2000) : '' };
@@ -107,9 +135,12 @@ function isGithubRepo(s) {
   return /^[\w.-]+\/[\w.-]+$/.test(String(s || ''));
 }
 
-async function checkForUpdate({ feedUrl, githubRepo, currentVersion, fetchImpl = globalThis.fetch }) {
+async function checkForUpdate({ feedUrl, githubRepo, currentVersion, channel = channelFor(currentVersion), fetchImpl = globalThis.fetch }) {
+  if (!['stable', 'beta'].includes(channel)) throw new Error('Unknown update channel');
   const fromGithub = !feedUrl && isGithubRepo(githubRepo);
-  const url = fromGithub ? GITHUB_LATEST(githubRepo) : feedUrl;
+  const url = !fromGithub ? feedUrl : channel === 'beta'
+    ? `https://api.github.com/repos/${githubRepo}/releases?per_page=100`
+    : GITHUB_LATEST(githubRepo);
   if (!url) return { configured: false };
   if (!/^https:\/\//.test(url)) throw new Error('The update link must start with https://');
   let data;
@@ -129,12 +160,21 @@ async function checkForUpdate({ feedUrl, githubRepo, currentVersion, fetchImpl =
     throw new Error(`Couldn't check for updates: ${err.message}`);
   }
   // A custom update link may also point at a GitHub releases API URL.
+  if (fromGithub && channel === 'beta') data = selectRelease(data);
+  if (data?.draft || (channel === 'stable' && data?.prerelease)) throw new Error('Not a published stable release');
   const feed = data && data.tag_name ? feedFromRelease(data) : validFeed(data);
+  const target = channelFor(feed.version);
+  if (channel === 'stable' && target !== 'stable') throw new Error('Stable updates cannot use a beta release');
+  const rollback = fromGithub && channel === 'stable' && channelFor(currentVersion) === 'beta'
+    && compareAppVersions(feed.version, currentVersion) < 0;
   return {
     configured: true,
     current: currentVersion,
     latest: feed.version,
-    available: compareVersions(feed.version, currentVersion) > 0,
+    channel,
+    target,
+    rollback,
+    available: rollback || compareAppVersions(feed.version, currentVersion) > 0,
     url: feed.url,
     pageUrl: feed.pageUrl || feed.url,
     asset: feed.asset || null,
@@ -144,4 +184,4 @@ async function checkForUpdate({ feedUrl, githubRepo, currentVersion, fetchImpl =
   };
 }
 
-module.exports = { checkForUpdate, validFeed, feedFromRelease, downloadAsset, isGithubRepo, GITHUB_LATEST };
+module.exports = { channelFor, compareAppVersions, checkForUpdate, validFeed, feedFromRelease, downloadAsset, isGithubRepo, GITHUB_LATEST };

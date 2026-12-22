@@ -36,7 +36,7 @@ contextBridge.exposeInMainWorld('rc', {
   toggleFavorite: (sha) => call('favorite', sha),
   onThumbs: on('thumbs'),
   clearSuggestion: () => call('suggest:clear'),
-  checkForUpdates: () => call('update:check'),
+  checkForUpdates: (channel) => call('update:check', channel),
   downloadUpdate: () => call('update:download'),
   installUpdate: () => call('update:install'),
   makeInvite: (opts) => call('invite:make', opts),
@@ -147,4 +147,8 @@ contextBridge.exposeInMainWorld('rc', {
   onVylaStreamsDone: on('vylaStreamsDone'),
   streamRegister: (url, title, headers) => call('stream:register', url, title, headers),
   streamWatchStart: (streamId, name) => call('stream:watchStart', streamId, name),
+
+  // --- Ports game library ---
+  loadPorts: () => call('ports:load'),
+  clearPortsCache: () => call('ports:clearCache'),
 });

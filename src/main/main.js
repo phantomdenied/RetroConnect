@@ -123,7 +123,7 @@ function wireIpc() {
   handle('suggest', (sha) => controller.suggest(sha));
   handle('favorite', (sha) => controller.toggleFavorite(String(sha)));
   handle('suggest:clear', () => controller.clearSuggestion());
-  handle('update:check', () => controller.checkForUpdates());
+  handle('update:check', (channel) => controller.checkForUpdates(channel));
   handle('update:download', () => controller.downloadUpdate());
   handle('update:install', () => {
     controller.installUpdate();
@@ -284,6 +284,45 @@ function wireIpc() {
   handle('get:show', (id) => { shell.showItemInFolder(controller.romDownloadFile(String(id))); return true; });
   handle('get:browse', (opts) => controller.browseGame(opts || {}));
   handle('get:1g1r:download', (identifier) => controller.download1g1rSet(String(identifier)));
+
+  // Ports game library — load and cache in main process (renderer has no fs access)
+  let portsCache = null;
+  handle('ports:load', async () => {
+    if (portsCache) return portsCache;
+    const srcPath = path.join(__dirname, '..', 'renderer', '..', 'data', 'game-library.json');
+    const cachePath = path.join(require('os').tmpdir(), 'retroconnect-ports-cache.json');
+    try {
+      const srcStat = fs.statSync(srcPath);
+      let cached = null;
+      try {
+        const cacheStat = fs.statSync(cachePath);
+        if (cacheStat.mtimeMs > srcStat.mtimeMs) {
+          cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+        }
+      } catch {}
+      if (cached) {
+        portsCache = cached;
+        return portsCache;
+      }
+    } catch {}
+    const raw = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
+    const labels = ['Game Ports', 'Browser Games', 'Recompiled Games'];
+    const sections = ['All Games', ...labels];
+    const A = raw.G.map(([t, v]) => {
+      const q = (t + ' ' + v.map(x => [x[0], ...x[2], x[3], x[1]].join(' ')).join(' ')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return { t, v, q };
+    });
+    const tabs = sections.map((name, i) => A.filter(a => !i || a.v.some(x => x[7].includes(i - 1))));
+    const result = { S: raw.S, art: raw.art, recent: raw.recent, report: raw.report, tabs };
+    fs.writeFileSync(cachePath, JSON.stringify(result));
+    portsCache = result;
+    return portsCache;
+  });
+  handle('ports:clearCache', () => {
+    portsCache = null;
+    try { fs.unlinkSync(path.join(require('os').tmpdir(), 'retroconnect-ports-cache.json')); } catch {}
+    return true;
+  });
 }
 
 function wireController() {

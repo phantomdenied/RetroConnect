@@ -131,6 +131,9 @@ class Controller extends EventEmitter {
     this.configFile = path.join(dataDir, 'config.json');
     this.cacheFile = path.join(dataDir, 'hash-cache.json');
     this.version = version;
+    // The installed version sets the default. A preview selection lasts until restart.
+    this.updateChannel = updater.channelFor(version);
+    this.checkSequence = 0;
     this.pollMs = pollMs;
     this.launch = launch;
     this.fetchCore = fetchCore;
@@ -320,6 +323,7 @@ class Controller extends EventEmitter {
       netplay: this.netplayState(),
       busy: this.busy,
       update: this.update,
+      updateChannel: this.updateChannel,
       selfUpdate: this.selfUpdate,
       updateFeed: this.updateFeed(),
       discord: this.discordLink(),
@@ -355,7 +359,13 @@ class Controller extends EventEmitter {
 
   async saveSettings(partial) {
     const next = config.normalize({ ...this.cfg, ...partial });
+    const oldFeed = this.cfg?.updateFeedUrl || '';
     this.cfg = config.save(this.configFile, next);
+    if (oldFeed !== this.cfg.updateFeedUrl) {
+      this.checkSequence++;
+      this.update = null;
+      this.updateChannel = updater.channelFor(this.version);
+    }
     this.romDownloads.concurrency = this.cfg.getDownloadsAtOnce;
     this.buddy = { status: this.cfg.peerAddress ? 'checking' : 'unset' };
     await this.applyConfig();
@@ -1481,19 +1491,31 @@ class Controller extends EventEmitter {
     return updater.isGithubRepo(this.githubRepo) ? `github.com/${this.githubRepo}/releases` : '';
   }
 
-  async checkForUpdates() {
-    this.update = { ...(this.update || {}), checking: true };
+  async checkForUpdates(channel = this.updateChannel) {
+    if (this.busy === 'Downloading update') return this.update;
+    if (!['stable', 'beta'].includes(channel)) throw new Error('Unknown update channel');
+    const feedUrl = this.cfg.updateFeedUrl || this.updateFeedDefault || '';
+    if (feedUrl && channel !== updater.channelFor(this.version)) throw new Error('Clear your custom update link first');
+    const request = ++this.checkSequence;
+    const before = this.update;
+    this.updateChannel = channel;
+    this.update = { checking: true, channel };
     this.emitState();
     try {
-      const before = this.update;
-      this.update = await updater.checkForUpdate({ feedUrl: this.cfg.updateFeedUrl || this.updateFeedDefault || '', githubRepo: this.githubRepo, currentVersion: this.version, fetchImpl: this.fetchImpl });
-      if (before && before.downloaded && before.latest === this.update.latest) this.update.downloaded = before.downloaded;
-      if (this.update.available) this.log(`RetroConnect ${this.update.latest} is available`);
+      const result = await updater.checkForUpdate({
+        feedUrl, githubRepo: this.githubRepo, currentVersion: this.version, channel, fetchImpl: this.fetchImpl,
+      });
+      if (request !== this.checkSequence) return this.update;
+      if (before?.downloaded && before.latest === result.latest && before.asset?.url === result.asset?.url
+          && before.asset?.sha256 === result.asset?.sha256) result.downloaded = before.downloaded;
+      this.update = result;
+      if (result.available) this.log(`RetroConnect ${result.latest} is available`);
     } catch (err) {
-      this.update = { configured: true, error: err.message, checkedAt: Date.now() };
+      if (request !== this.checkSequence) return this.update;
+      this.update = { configured: true, channel, error: err.message, checkedAt: Date.now() };
       throw err;
     } finally {
-      this.emitState();
+      if (request === this.checkSequence) this.emitState();
     }
     return this.update;
   }
@@ -2117,7 +2139,8 @@ class Controller extends EventEmitter {
         fetchImpl: this.fetchImpl,
         onProgress: (p) => this.progress({ label: `Downloading RetroConnect ${u.latest}`, ...p }),
       });
-      this.update = { ...this.update, downloaded: dest };
+      if (this.update !== u) throw new Error('The update source changed. Check for updates again.');
+      this.update = { ...u, downloaded: dest };
       this.log(`RetroConnect ${u.latest} downloaded. Restart to update.`);
       return this.update;
     });

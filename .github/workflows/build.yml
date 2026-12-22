@@ -60,9 +60,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: dist/*.exe
+          prerelease: ${{ contains(github.ref_name, '-beta.') }}
+          make_latest: ${{ contains(github.ref_name, '-beta.') && 'false' || 'true' }}
           generate_release_notes: true
           body: |
             <!-- guide -->
             **New here?** Download **RetroConnect-Setup.exe** below and follow the [setup guide](https://github.com/phantomdenied/RetroConnect/blob/main/FRIEND-GUIDE.md).
-            Already have RetroConnect? It offers this update by itself.
+            Beta releases are optional. Switch channels in Settings → General → App updates.
             <!-- /guide -->
