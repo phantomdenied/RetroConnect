@@ -463,7 +463,7 @@ app.whenReady().then(async () => {
   createWindow();
   // Quietly look for a new version shortly after start, then every 6 hours.
   const check = () => { if (controller.updateFeed()) controller.checkForUpdates().catch(() => {}); };
-  setTimeout(check, 5000);
+  setTimeout(() => { if (!controller.update) check(); }, 5000);
   setInterval(check, 6 * 60 * 60 * 1000);
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });

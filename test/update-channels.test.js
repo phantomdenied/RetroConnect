@@ -84,3 +84,41 @@ test('cancel ignores late beta results and drops an installer from the other cha
   c.cfg.updateFeedUrl = 'https://example.org/updates.json';
   await assert.rejects(c.checkForUpdates('beta'), /custom update link/);
 });
+
+test('channel buttons stay usable during background work and lock only for an installer', async () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const requests = [];
+  const state = { config: {}, update: { checking: true } };
+  const ctx = vm.createContext({ state, rc: { checkForUpdates: async channel => requests.push(channel) },
+    element: (tag, attrs, ...kids) => ({ tag, attrs, kids }) });
+  vm.runInContext(src.replace(/boot\(\);\s*$/, ''), ctx);
+  vm.runInContext('S = state; h = element;', ctx);
+  const button = () => vm.runInContext('channelControls()', ctx).kids[0].kids[1];
+  for (const channel of ['stable', 'beta']) {
+    state.version = channel === 'stable' ? '0.9.13' : '0.9.14-beta.1';
+    state.updateChannel = channel;
+    for (const busy of [null, 'Updating cores']) {
+      state.busy = busy;
+      assert.equal(button().attrs.disabled, false);
+      await button().attrs.onclick();
+      assert.equal(requests.at(-1), channel === 'stable' ? 'beta' : 'stable');
+    }
+    state.busy = 'Downloading update';
+    assert.equal(button().attrs.disabled, true);
+    state.busy = null;
+    state.updateChannel = channel === 'stable' ? 'beta' : 'stable';
+    assert.equal(button().kids[0], 'Cancel switch');
+    assert.equal(button().attrs.disabled, false);
+  }
+});
+
+test('release checks have a deadline and report a retryable timeout', async () => {
+  await assert.rejects(checkForUpdate({ githubRepo: 'owner/app', currentVersion: '0.9.13',
+    fetchImpl: async (_url, { signal }) => {
+      assert.ok(signal instanceof AbortSignal);
+      throw new DOMException('timeout', 'TimeoutError');
+    } }), /timed out/);
+});
