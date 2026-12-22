@@ -1300,14 +1300,16 @@ function channelControls() {
   const other = beta ? 'stable' : 'beta';
   const switching = beta !== installedBeta;
   const label = switching ? 'Cancel switch' : beta ? 'Return to stable' : 'Try beta';
-  const help = switching
+  // A channel check is read-only. Only an in-flight installer must keep its target.
+  const downloading = S.busy === 'Downloading update';
+  const help = downloading ? 'Wait for the installer download to finish before switching channels.' : switching
     ? 'Review the version above before downloading. Your installed version stays in use until you install the other build.'
     : beta ? 'Beta builds may have bugs. You can install the latest stable release even if its version is lower.'
       : 'Stable builds only. Try beta to preview new features. You can switch back here.';
   return h('div', { class: 'field', style: 'margin-top:12px' },
     h('div', { class: 'row', style: 'flex-wrap:wrap' },
       h('b', {}, (switching ? 'Checking channel: ' : 'Update channel: ') + (beta ? 'Beta' : 'Stable')),
-      h('button', { class: 'btn small', disabled: Boolean(S.update?.checking || S.busy),
+      h('button', { class: 'btn small primary', disabled: downloading,
         onclick: () => act(async () => {
           hiddenUpdate = null;
           await rc.checkForUpdates(other);
@@ -1315,7 +1317,7 @@ function channelControls() {
     h('div', { class: 'hint' }, help));
 }
 
-function updatesCard(d) {
+function updateActions(d) {
   const u = S.update;
   let status = null;
   if (!S.updateFeed && !d.updateFeedUrl) status = h('span', { class: 'muted' }, 'Not set up yet. Paste the update link from whoever publishes RetroConnect.');
@@ -1324,13 +1326,18 @@ function updatesCard(d) {
   else if (u && u.available) status = h('span', {}, h('b', {}, `Version ${u.latest} is available. `), updateButton(u, 'btn small primary'));
   else if (u?.channel === 'beta' && u.target === 'stable' && !/-beta\./.test(S.version)) status = h('span', { class: 'muted small' }, 'No newer beta is available.');
   else if (u && u.configured) status = h('span', { class: 'ok-text' }, `✓ You're up to date (checked ${new Date(u.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`);
-  return h('div', { class: 'card', style: 'margin-top:16px' },
-    h('h2', {}, 'App updates'),
+  return h('div', { id: 'update-actions' },
     h('div', { class: 'row', style: 'flex-wrap:wrap' },
       h('span', {}, `RetroConnect ${S.version}`),
       h('button', { class: 'btn small', disabled: !S.updateFeed || (u && u.checking), onclick: () => act(() => rc.checkForUpdates()) }, 'Check for updates'),
       status),
-    channelControls(),
+    channelControls());
+}
+
+function updatesCard(d) {
+  return h('div', { class: 'card', style: 'margin-top:16px' },
+    h('h2', {}, 'App updates'),
+    updateActions(d),
     h('div', { class: 'field', style: 'margin-top:12px;margin-bottom:0' }, h('label', {}, 'Update link'),
       h('input', { type: 'text', value: d.updateFeedUrl, placeholder: S.updateFeed && !d.updateFeedUrl ? `Built in: ${S.updateFeed}` : 'https://gist.githubusercontent.com/…/raw/retroconnect.json', oninput: (e) => { d.updateFeedUrl = e.target.value.trim(); } }),
       h('div', { class: 'hint' }, 'Leave empty to get updates from GitHub Releases. Only fill this in to use a different update file. Save settings after changing it.')));
@@ -3075,7 +3082,13 @@ function receiveState(s) {
   // Don't rebuild a form while someone is typing in it.
   const typing = document.activeElement && document.activeElement.matches('input[type=text], input[type=search], input[type=number], textarea, select')
     && document.activeElement.closest('.main, #wizard');
-  if (typing) { renderBuddyCard(); renderBanner(); return; }
+  if (typing) {
+    // Keep channel controls current without disturbing the focused input.
+    if (view === 'settings' && draft) $('#update-actions')?.replaceWith(updateActions(draft));
+    renderBuddyCard();
+    renderBanner();
+    return;
+  }
   render(true);
 }
 

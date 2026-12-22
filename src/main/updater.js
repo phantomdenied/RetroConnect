@@ -145,18 +145,20 @@ async function checkForUpdate({ feedUrl, githubRepo, currentVersion, channel = c
   if (!/^https:\/\//.test(url)) throw new Error('The update link must start with https://');
   let data;
   try {
+    const signal = AbortSignal.timeout(15000);
     let res;
     if (fromGithub) {
-      res = await fetchImpl(url, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RetroConnect' } });
+      res = await fetchImpl(url, { signal, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RetroConnect' } });
       if (res.status === 404) throw new Error('no releases published yet (or the repo is private)');
     } else {
       // Cache-buster: gist "raw" links are cached for a few minutes.
       const sep = url.includes('?') ? '&' : '?';
-      res = await fetchImpl(`${url}${sep}t=${Date.now()}`, { headers: { 'Cache-Control': 'no-cache' } });
+      res = await fetchImpl(`${url}${sep}t=${Date.now()}`, { signal, headers: { 'Cache-Control': 'no-cache' } });
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = JSON.parse(await res.text());
   } catch (err) {
+    if (err.name === 'TimeoutError') throw new Error('Update check timed out. Try again.');
     throw new Error(`Couldn't check for updates: ${err.message}`);
   }
   // A custom update link may also point at a GitHub releases API URL.
