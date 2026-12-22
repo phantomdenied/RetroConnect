@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 104">
+<defs><linearGradient id="fire" gradientUnits="userSpaceOnUse" x2="460"><stop stop-color="#e34714" stop-opacity="0"/><stop offset="1" stop-color="#ffc234"/></linearGradient></defs>
+<path d="M0 89H460" stroke="url(#fire)" stroke-width="13"/>
+<path fill="#ff9321" d="M80 89L63 64 124 86 119 72 159 87 160 56 175 80 194 74 241 86 219 54 275 77 284 68 306 88 330 65 352 92Z"/>
+<path stroke="#091125" stroke-width="5" fill="#adb6c5" d="M259 45L307 38 341 17 410 17 458 43 500 51 516 68 514 78 263 79Z"/>
+<path fill="#101731" d="M312 41L344 22H407L446 43ZM259 59H513V66H259Z"/>
+<path stroke="#607299" stroke-width="3" fill="none" d="M348 23L340 73H420L429 43M361 22L352 42"/>
+<path stroke="#7feeff" stroke-width="3" fill="none" d="M261 53H304L320 45H455L493 51"/>
+<path fill="#333c53" d="M263 44V13L279 15 294 40ZM280 42V12H300L311 40Z"/>
+<path stroke="#ff4f1b" stroke-width="7" d="M258 58h21"/><path stroke="#fffdd1" stroke-width="7" d="M491 59h18"/>
+<g stroke="#090c18" fill="#718197" stroke-width="11"><circle cx="304" cy="74" r="19"/><circle cx="464" cy="74" r="19"/></g>
+<g fill="#132238"><circle cx="304" cy="74" r="6"/><circle cx="464" cy="74" r="6"/></g>
+</svg>

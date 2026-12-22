@@ -1,0 +1,19 @@
+/* Camp Midnight */
+@import url("cinema.css");
+:root {
+  --bg: #06141b;
+  --bg-2: #0e2028;
+  --accent: #ff7664;
+  --accent-2: #91ded8;
+  --art: url("camp.svg");
+}
+:root { --display: Georgia, serif; --radius: 3px; }
+.view-head h1 { text-transform: uppercase; letter-spacing: 3px; }
+.brand span { color: #ff9685; font-size: 18px; }
+.sun { position: absolute; inset: 46% -15% 8%; background: radial-gradient(ellipse 36% 8% at 58% 54%, #ccffff40, transparent), radial-gradient(ellipse 32% 11% at 31% 67%, #96e1e12e, transparent); animation: mist 20s ease-in-out infinite alternate; }
+@keyframes mist { from { transform: translateX(-8%); } to { transform: translateX(9%); } }
+
+.cinema-reel i:first-child { width: 25%; height: 15%; left: 60%; bottom: 10%; background: repeating-linear-gradient(175deg, transparent 0 7px, #b2ffff88 7px 8px, transparent 8px 13px); mask-image: radial-gradient(ellipse, black,transparent 65%); animation: ripple 3.6s ease-in-out alternate infinite; }
+@keyframes ripple { from { transform: translateX(-7%) scaleX(.72); opacity: .3; } to { transform: translateX(6%); opacity: .95; } }
+.cinema-reel i:nth-child(2) { inset: 38% 0 22%; background: radial-gradient(2px 2px at 22% 78%,#ffe79b,transparent), radial-gradient(3px 3px at 19% 63%,#ffe79b,transparent), radial-gradient(2px 2px at 45% 92%,#ffe79b,transparent), radial-gradient(3px 3px at 15% 88%,#ffe79b,transparent); animation: fireflies 6s ease-in-out infinite alternate; }
+@keyframes fireflies { 0% { transform: translate(0,0); opacity:.1; } 50% { opacity:1; } 100% { transform:translate(4%,-14%); opacity:.4; } }

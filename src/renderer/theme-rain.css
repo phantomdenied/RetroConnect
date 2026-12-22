@@ -1,0 +1,19 @@
+/* Green Signal */
+@import url("cinema.css");
+:root {
+  --bg: #020e09;
+  --bg-2: #061b13;
+  --accent: #74ff9f;
+  --accent-2: #8bfbd0;
+  --art: url("rain.svg");
+}
+:root { --display: var(--mono); --radius: 2px; }
+
+.view-head h1, .brand span, .nav-item { font-family: var(--mono); color: var(--accent); }
+.view-head h1::before { content: "> "; color: var(--accent-2); }
+.brand span { font-size: 17px; }
+.cinema-reel { height: 100%; }
+.cinema-reel i:nth-child(-n+3) { top: -100%; height: 200%; width: 100%; background: url("glyphs.svg") center top / 100% 50% repeat-y; animation: fall 14s linear infinite; opacity: .42; }
+.cinema-reel i:nth-child(2) { animation-duration: 9s; left: -17%; opacity: .26; }
+.cinema-reel i:nth-child(3) { animation-duration: 6s; left: 55%; opacity: .18; }
+.scene::after { opacity: .5; }

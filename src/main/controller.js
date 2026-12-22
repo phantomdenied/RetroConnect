@@ -146,6 +146,7 @@ class Controller extends EventEmitter {
     this.buddy = { status: 'unset' };
     this.buddyManifest = null;
     this.buddyManifestAt = 0;
+    this.libraryRevision = 0;
     this.hosting = null; // { rom, core, child }
     this.playing = null; // guest: { rom, core }
     this.busy = null; // description of a running job
@@ -405,7 +406,12 @@ class Controller extends EventEmitter {
     try {
       const client = this.client();
       if (!this.buddyManifest || Date.now() - this.buddyManifestAt > MANIFEST_REFRESH_MS) {
-        this.buddyManifest = await client.manifest();
+        const next = await client.manifest();
+        // A swap or rename can leave the total number of ROMs unchanged.
+        if (!this.buddyManifest || !require('node:util').isDeepStrictEqual(this.buddyManifest.roms, next.roms)) {
+          this.libraryRevision++;
+        }
+        this.buddyManifest = next;
         this.buddyManifestAt = Date.now();
       }
       const t0 = Date.now();
@@ -426,6 +432,7 @@ class Controller extends EventEmitter {
         nickname: m.nickname || 'Buddy',
         platform: m.platform,
         romCount: m.roms.length,
+        libraryRevision: this.libraryRevision,
         appVersion: status.app_version || null,
         retroarchVersion: status.retroarch_version || m.retroarch_version,
         session,
@@ -1532,6 +1539,7 @@ class Controller extends EventEmitter {
       current: Object.fromEntries(Object.keys(raSetup.recommendedSettings({ controllerKind: 'xbox' }))
         .map((k) => [k, current[k] ?? null])),
       systemDir: raSetup.systemDir(file, current),
+      installedCores: [...installed],
       systems: await Promise.all(raSetup.SYSTEMS.map(async (s) => ({
         ...s,
         installed: installed.has(s.core),

@@ -139,16 +139,14 @@ contextBridge.exposeInMainWorld('rc', {
   vylaSearch: (q) => call('vyla:search', q),
   vylaDetails: (id, type) => call('vyla:details', id, type),
   vylaEpisodes: (id, season) => call('vyla:episodes', id, season),
-  vylaStreams: (id, s, e) => call('vyla:streams', id, s, e),
+  vylaStreams: (id, s, e, requestId) => call('vyla:streams', id, s, e, requestId),
   vylaDownloads: (id, s, e) => call('vyla:downloads', id, s, e),
   vylaStopPlayer: () => call('vyla:stopPlayer'),
   onVylaStatus: on('vylaStatus'),
   onVylaStream: on('vylaStream'),
   onVylaStreamsDone: on('vylaStreamsDone'),
   streamRegister: (url, title, headers) => call('stream:register', url, title, headers),
-  streamWatchStart: (streamId, name) => call('stream:watchStart', streamId, name),
 
   // --- Ports game library ---
   loadPorts: () => call('ports:load'),
-  clearPortsCache: () => call('ports:clearCache'),
 });

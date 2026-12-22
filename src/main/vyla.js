@@ -53,10 +53,9 @@ class VylaManager extends EventEmitter {
   }
 
   setKey(key) {
-    if (key && typeof key === 'string' && key.trim()) {
-      this.tmdbKey = key.trim();
-      if (this.sdk) this.sdk.tmdbApiKey = this.tmdbKey;
-    }
+    this.tmdbKey = typeof key === 'string' ? key.trim() || null : null;
+    if (this.sdk) this.sdk.tmdbApiKey = this.tmdbKey;
+    this.emit('status', this.status());
   }
 
   _sdkPath() {

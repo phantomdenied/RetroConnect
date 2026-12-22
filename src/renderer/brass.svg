@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 355">
+<defs>
+<radialGradient id="red"><stop stop-color="#992e47"/><stop offset="1" stop-color="#100914"/></radialGradient>
+<linearGradient id="gold" x2="1" y2="1"><stop stop-color="#8c5227"/><stop offset=".45" stop-color="#ffda89"/><stop offset="1" stop-color="#a86833"/></linearGradient>
+<g id="link" stroke="url(#gold)" fill="none"><rect x="0" y="-9" width="37" height="18" rx="9" stroke-width="4"/><path d="M28 0h26" stroke="#a16c3c" stroke-width="5"/></g>
+<g id="corner" fill="none" stroke="url(#gold)" stroke-width="3">
+<path d="M5 104V5H104M14 92V14H93M24 56V24H56V48H36V35H45M24 72H69V24M37 83H82V36M51 94H94V53"/>
+<circle cx="104" cy="22" r="6"/><circle cx="22" cy="104" r="6"/></g>
+<g id="face"><rect width="230" height="230" fill="#1a0f16" stroke="url(#gold)" stroke-width="5"/>
+<use href="#corner"/><use href="#corner" transform="rotate(90 115 115)"/><use href="#corner" transform="rotate(180 115 115)"/><use href="#corner" transform="rotate(270 115 115)"/>
+<g fill="none" stroke="url(#gold)"><circle cx="115" cy="115" r="76" stroke-width="8" stroke-dasharray="2 4"/><circle cx="115" cy="115" r="60" stroke-width="3"/>
+<circle cx="115" cy="115" r="51" stroke-width="9" stroke-dasharray="2 6"/>
+<path d="M115 64l51 51 -51 51 -51 -51Z M115 81l34 34 -34 34 -34 -34Z M115 98l17 17 -17 17 -17 -17Z" stroke-width="4"/></g></g></defs><g transform="translate(-695 -266)"><use href="#face" transform="matrix(.64 .34 -.64 .34 855 283)"/>
+<use href="#face" transform="matrix(.64 .34 0 .72 708 361)"/>
+<use href="#face" transform="matrix(.64 -.34 0 .72 855 439)"/>
+<path fill="#32051d" opacity=".38" d="M855 439l147-78v166l-147 78Z"/>
+</g>
+</svg>

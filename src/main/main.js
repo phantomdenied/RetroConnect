@@ -104,8 +104,9 @@ function handle(channel, fn) {
 function wireIpc() {
   handle('state', () => controller.state());
   handle('settings:save', async (partial) => {
+    const previousKey = controller.cfg.tmdbApiKey;
     const r = await controller.saveSettings(partial);
-    vyla.setKey(controller.cfg.tmdbApiKey);
+    if (previousKey !== controller.cfg.tmdbApiKey) vyla.setKey(controller.cfg.tmdbApiKey);
     return r;
   });
   handle('settings:newSecret', () => config.generateSecret());
@@ -144,7 +145,7 @@ function wireIpc() {
   handle('files:dismiss', (ids) => controller.dismissIncoming(Array.isArray(ids) ? ids.map(String) : []));
   handle('files:openFolder', async () => {
     const dir = controller.receiveDir();
-    fs.mkdirSync(dir, { recursive: true });
+    await fs.promises.mkdir(dir, { recursive: true });
     return shell.openPath(dir);
   });
   handle('files:show', (id) => {
@@ -173,7 +174,7 @@ function wireIpc() {
     const info = await controller.gameCheats(String(sha));
     if (info.file) shell.showItemInFolder(info.file);
     else {
-      fs.mkdirSync(info.cheatDir, { recursive: true });
+      await fs.promises.mkdir(info.cheatDir, { recursive: true });
       await shell.openPath(info.cheatDir);
     }
     return true;
@@ -217,7 +218,11 @@ function wireIpc() {
     if (err) throw new Error(err);
     return true;
   });
-  handle('watch:start', (where, id, name) => controller.watchStart(String(where), String(id), String(name || '')));
+  handle('watch:start', (where, id, name) => {
+    const entry = where === 'stream' && streamUrls.get(id);
+    if (where === 'stream' && !entry) throw new Error('Choose the stream again before inviting your buddy.');
+    return controller.watchStart(String(where), String(id), String(name || ''), entry ? entry.url : undefined);
+  });
   handle('watch:join', async () => {
     const r = await controller.watchJoin();
     if (r.video && r.video.where === 'stream' && controller.watch && controller.watch.video.streamUrl) {
@@ -234,25 +239,19 @@ function wireIpc() {
   handle('vyla:search', (q) => vyla.search(String(q || '')));
   handle('vyla:details', (id, type) => vyla.details(Number(id), String(type)));
   handle('vyla:episodes', (id, season) => vyla.episodes(Number(id), Number(season)));
-  handle('vyla:streams', (id, s, e) => {
+  handle('vyla:streams', (id, s, e, requestId) => {
     vyla.streamSearch(
       Number(id),
       s != null ? Number(s) : null,
       e != null ? Number(e) : null,
-      (stream) => send('vylaStream', stream),
-    ).then(() => send('vylaStreamsDone')).catch(() => send('vylaStreamsDone'));
+      (stream) => send('vylaStream', { requestId, stream }),
+    ).then(() => send('vylaStreamsDone', { requestId }))
+      .catch(() => send('vylaStreamsDone', { requestId, failed: true }));
     return true;
   });
   handle('vyla:downloads', (id, s, e) => vyla.downloads(Number(id), s != null ? Number(s) : null, e != null ? Number(e) : null));
   handle('vyla:stopPlayer', () => { vyla.stopPlayer(); return true; });
   handle('stream:register', (url, title, headers) => registerStream(String(url), String(title || ''), headers));
-  handle('stream:watchStart', async (streamId, name) => {
-    const id = String(streamId);
-    if (!/^[0-9a-f]{24}$/.test(id)) throw new Error('Invalid stream id');
-    const entry = streamUrls.get(id);
-    const streamUrl = entry ? entry.url : null;
-    return controller.watchStart('stream', id, String(name || ''), streamUrl);
-  });
   handle('dialog:folder', async (title, defaultPath) => {
     const r = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
     return r.canceled ? null : r.filePaths[0];
@@ -285,44 +284,9 @@ function wireIpc() {
   handle('get:browse', (opts) => controller.browseGame(opts || {}));
   handle('get:1g1r:download', (identifier) => controller.download1g1rSet(String(identifier)));
 
-  // Ports game library — load and cache in main process (renderer has no fs access)
-  let portsCache = null;
-  handle('ports:load', async () => {
-    if (portsCache) return portsCache;
-    const srcPath = path.join(__dirname, '..', 'renderer', '..', 'data', 'game-library.json');
-    const cachePath = path.join(require('os').tmpdir(), 'retroconnect-ports-cache.json');
-    try {
-      const srcStat = fs.statSync(srcPath);
-      let cached = null;
-      try {
-        const cacheStat = fs.statSync(cachePath);
-        if (cacheStat.mtimeMs > srcStat.mtimeMs) {
-          cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-        }
-      } catch {}
-      if (cached) {
-        portsCache = cached;
-        return portsCache;
-      }
-    } catch {}
-    const raw = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
-    const labels = ['Game Ports', 'Browser Games', 'Recompiled Games'];
-    const sections = ['All Games', ...labels];
-    const A = raw.G.map(([t, v]) => {
-      const q = (t + ' ' + v.map(x => [x[0], ...x[2], x[3], x[1]].join(' ')).join(' ')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-      return { t, v, q };
-    });
-    const tabs = sections.map((name, i) => A.filter(a => !i || a.v.some(x => x[7].includes(i - 1))));
-    const result = { S: raw.S, art: raw.art, recent: raw.recent, report: raw.report, tabs };
-    fs.writeFileSync(cachePath, JSON.stringify(result));
-    portsCache = result;
-    return portsCache;
-  });
-  handle('ports:clearCache', () => {
-    portsCache = null;
-    try { fs.unlinkSync(path.join(require('os').tmpdir(), 'retroconnect-ports-cache.json')); } catch {}
-    return true;
-  });
+  // Read only on demand. Parsing and indexing run in the renderer's web worker.
+  handle('ports:load', () => fs.promises.readFile(
+    path.join(__dirname, '..', 'data', 'game-library.json'), 'utf8'));
 }
 
 function wireController() {
@@ -445,7 +409,7 @@ app.whenReady().then(async () => {
   controller.on('log', (e) => fileLog(`${e.level || 'info'}: ${e.message}`));
   presence = new DiscordPresence({ version: app.getVersion(), log: (m) => controller.log(m) });
   await controller.init();
-  vyla.setKey(controller.cfg.tmdbApiKey);
+  if (controller.cfg.tmdbApiKey) vyla.setKey(controller.cfg.tmdbApiKey);
   {
     const st = controller.state();
     presence.setEnabled(st.config.discordPresence !== false);

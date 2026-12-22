@@ -162,7 +162,7 @@ function showProgress({ label, done, total, percent, count }) {
 
 // ----- rendering -------------------------------------------------------------
 
-function render() {
+function render(stateOnly = false) {
   if (!S) return;
   renderBuddyCard();
   renderBanner();
@@ -175,8 +175,9 @@ function render() {
   if (view !== 'media' && vid.current && !(S.watch && S.watch.active)) pauseVideo();
   for (const v of ['games', 'ports', 'friend', 'files', 'media', 'patcher', 'settings']) $(`#view-${v}`).hidden = v !== view;
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
-  if (view === 'games') renderGames();
-  if (view === 'ports') renderPorts();
+  if (view === 'games' && (!stateOnly || gamesTab !== 'library' ||
+      libraryStateKey !== gameStateKey())) renderGames();
+  if (view === 'ports' && !stateOnly) renderPorts();
   if (view === 'friend') renderFriend();
   if (view === 'files') renderFiles();
   if (view === 'media') renderMedia();
@@ -598,23 +599,36 @@ function facetBar(rows) {
   options.map(([value, label, n]) => h('option', { value, selected: facets[key] === value }, `${label} (${n})`)));
   const byCount = (m, names = {}) => [...m].sort((a, b) => b[1] - a[1]).map(([v, n]) => [v, names[v] || v, n]);
   const byName = (m) => [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([v, n]) => [v, v, n]);
+  const kinds = tally('kind', (r) => [r.kind]);
   const players = tally('players', (r) => [r.players === 1 ? 'single' : r.players >= 2 ? 'multi' : null]);
   const anySet = Object.values(facets).some(Boolean);
   return h('div', { class: 'facets' },
     select('system', 'All systems', byName(tally('system', (r) => [r.system]))),
     select('language', 'Any language', byCount(tally('language', (r) => r.languages || []), LANG_NAMES)),
     select('kind', 'Official, hacks & homebrew', ['official', 'hack', 'homebrew']
-      .map((k) => [k, KIND_NAMES[k], tally('kind', (r) => [r.kind]).get(k) || 0])),
+      .map((k) => [k, KIND_NAMES[k], kinds.get(k) || 0])),
     select('players', 'Any number of players', [['single', 'Single player', players.get('single') || 0], ['multi', 'Multiplayer (2+)', players.get('multi') || 0]]),
     select('genre', 'Any genre', byName(tally('genre', (r) => [r.genre]))),
     anySet ? h('button', { class: 'btn small', onclick: () => { for (const k of Object.keys(facets)) facets[k] = ''; renderGames(); } }, 'Clear filters') : null);
 }
 
+const gameSearch = new WeakMap();
+function indexedGame(row) {
+  if (!gameSearch.has(row)) {
+    const title = gameTitle(row.path);
+    gameSearch.set(row, { title, search: (row.path + '\n' + title).toLowerCase() });
+  }
+  return gameSearch.get(row);
+}
+
+let lastGameFilter;
 function filteredRows() {
   if (!lib) return [];
+  const key = JSON.stringify([query, filter, facets]);
+  if (lastGameFilter?.library === lib && lastGameFilter.key === key) return lastGameFilter.rows;
   const q = query.trim().toLowerCase();
   const rows = lib.rows.filter((r) => {
-    if (q && !r.path.toLowerCase().includes(q) && !gameTitle(r.path).toLowerCase().includes(q)) return false;
+    if (q && !indexedGame(r).search.includes(q)) return false;
     if (!passesFacets(r)) return false;
     if (filter === 'fav') return r.favorite;
     if (filter === 'recent') return Boolean(r.lastPlayed);
@@ -625,7 +639,8 @@ function filteredRows() {
     return true;
   });
   if (filter === 'recent') rows.sort((a, b) => b.lastPlayed - a.lastPlayed);
-  else rows.sort((a, b) => (b.favorite - a.favorite) || gameTitle(a.path).localeCompare(gameTitle(b.path)));
+  else rows.sort((a, b) => (b.favorite - a.favorite) || indexedGame(a).title.localeCompare(indexedGame(b).title));
+  lastGameFilter = { library: lib, key, rows };
   return rows;
 }
 
@@ -699,25 +714,44 @@ function gameRow(r) {
     h('div', { class: 'actions' }, actions));
 }
 
+// Compare against the last painted state, including updates deferred while typing.
+let libraryStateKey;
+function gameStateKey() {
+  return JSON.stringify([S.config.hostPlayer, S.config.theme, S.buddy.status,
+    buddyName(), !!S.busy, !!S.hosting, !!S.playing]);
+}
+
 function renderGames() {
+  stopLibraryWindow();
+  libraryStateKey = gameStateKey();
   const root = $('#view-games');
   if (gamesTab === 'get') { renderGamesGet(root); return; }
   const rows = lib ? lib.rows : [];
-  const count = (pred) => rows.filter(pred).length;
-  const needs = count((r) => r.status === 'theirs' || r.status === 'different');
+  let ready = 0, needs = 0, mine = 0, favorites = 0, recent = 0, unpackN = 0;
+  for (const r of rows) {
+    if (r.status === 'both') ready++;
+    if (r.status === 'theirs' || r.status === 'different') needs++;
+    if (r.status === 'mine' || r.status === 'unknown') mine++;
+    if (r.favorite) favorites++;
+    if (r.lastPlayed) recent++;
+    if (r.mine && r.unpack) unpackN++;
+  }
   const chips = [
     ['all', 'All', rows.length],
-    ['ready', 'Ready to play', count((r) => r.status === 'both')],
+    ['ready', 'Ready to play', ready],
     ['download', 'Needs download', needs],
-    ['mine', 'Only mine', count((r) => r.status === 'mine' || r.status === 'unknown')],
-    ['fav', '★ Favorites', count((r) => r.favorite)],
-    ['recent', 'Recently played', count((r) => r.lastPlayed)],
+    ['mine', 'Only mine', mine],
+    ['fav', '★ Favorites', favorites],
+    ['recent', 'Recently played', recent],
   ];
-  const unpackN = count((r) => r.mine && r.unpack);
   if (unpackN || filter === 'unpack') chips.push(['unpack', '⚠ Needs unpacking', unpackN]);
   const search = h('input', {
     type: 'search', placeholder: 'Search games', value: query,
-    oninput: (e) => { query = e.target.value; renderGameList(); },
+    oninput: (e) => {
+      query = e.target.value;
+      clearTimeout(gameSearchTimer);
+      gameSearchTimer = setTimeout(renderGameList, 90);
+    },
   });
   const activeDls = get.state ? get.state.downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length : 0;
   mount(root,
@@ -788,7 +822,10 @@ function renderGamesGet(root) {
   if (typing) { const s = $('#get-q'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
 }
 
+let gameSearchTimer;
 function renderGameList() {
+  clearTimeout(gameSearchTimer);
+  stopLibraryWindow();
   const list = $('#game-list');
   if (!list) return;
   if (!lib) return mount(list, h('div', { class: 'empty' }, 'Scanning your library…'));
@@ -802,7 +839,7 @@ function renderGameList() {
       S.buddy.status === 'online' ? null : h('p', { class: 'small' }, 'Once your buddy is connected, their games show up here too.')));
   }
   if (!rows.length) return mount(list, h('div', { class: 'empty' }, 'No games match.'));
-  mount(list, rows.map(gameRow));
+  mountLibraryWindow(list, rows, gameRow);
 }
 
 function modePicker(current, onPick) {
@@ -1158,7 +1195,7 @@ function renderSettingsGeneral() {
           await loadLibrary();
         }, { success: 'Settings saved' }),
       }, 'Save settings'),
-      h('button', { class: 'btn', onclick: () => { draft = null; renderSettings(); } }, 'Discard changes'))];
+      h('button', { class: 'btn', onclick: () => { draft = null; applyTheme(S.config.theme); renderSettings(); } }, 'Discard changes'))];
 }
 
 function renderSettingsConnect() {
@@ -1242,7 +1279,13 @@ function lagField(d) {
     h('div', { class: 'hint' }, 'Adds a tiny input delay so online games stutter less. Automatic picks it from your ping. ', lagText(S.lag)));
 }
 
-const THEMES = [['pixel', '8-bit platformer'], ['space', 'Space shooter'], ['synthwave', 'Synthwave arcade']];
+const THEMES = [['pixel', '8-bit platformer'], ['space', 'Space shooter'], ['synthwave', 'Synthwave arcade'],
+  ['camp', 'Camp Midnight (Friday the 13th)'],
+  ['labyrinth', 'The Labyrinth (Hellraiser)'],
+  ['grid', 'Light Circuit (TRON)'],
+  ['rain', 'Green Signal (The Matrix)'],
+  ['temporal', 'Time Shift (Back to the Future)'],
+];
 /** Swap the theme stylesheet (theme-<name>.css). */
 function applyTheme(name) {
   const link = document.getElementById('theme-css');
@@ -1705,12 +1748,18 @@ function renderWizard() {
 
 let drawer = null; // { path, sha, desc, cheats, q }
 
+function updateGameSelection() {
+  for (const el of document.querySelectorAll('#game-list .game')) {
+    el.classList.toggle('selected', Boolean(drawer && el.querySelector('.title').title === drawer.path));
+  }
+}
+
 function openDrawer(r) {
   const sha = r.mine ? r.mine.sha256 : null;
   if (drawer && drawer.path === r.path) { closeDrawer(); return; }
   drawer = { path: r.path, sha, desc: undefined, cheats: undefined, q: '' };
   renderDrawer();
-  renderGameList();
+  updateGameSelection();
   const mine = drawer;
   rc.describeGame(r.path)
     .then((d) => { if (drawer === mine) { drawer.desc = d; renderDrawer(); } })
@@ -1729,7 +1778,7 @@ function loadDrawerCheats() {
 function closeDrawer() {
   drawer = null;
   renderDrawer();
-  renderGameList();
+  updateGameSelection();
 }
 
 function drawerRow() {
@@ -2991,15 +3040,45 @@ function onGetGames(s) {
 
 // ----- data loading ----------------------------------------------------------
 
+let libraryRequest = 0;
 async function loadLibrary(refreshBuddy = false) {
-  lib = await rc.library({ refreshBuddy });
+  const request = ++libraryRequest;
+  const result = await rc.library({ refreshBuddy });
+  if (request !== libraryRequest) return;
+  lib = result;
+  lastGameFilter = null;
   if (S) renderBanner(); // e.g. a suggestion banner changes from "Get it" to "Host it"
   if (view === 'games') renderGames();
   if (view === 'patcher') renderPatcher();
+  if (view === 'friend') renderFriend();
   renderDrawer();
 }
 
 let lastBuddyKey = '';
+function receiveState(s) {
+  const prev = S;
+  S = s;
+  document.body.classList.toggle('no-fx', s.config.retroEffects === false);
+  applyTheme(draft?.theme || s.config.theme);
+  // Include replacements and renames, even if the library size is unchanged.
+  const key = `${s.buddy.status}:${s.buddy.romCount || 0}:${s.buddy.libraryRevision || 0}:${s.config.romsDir}`;
+  if (key !== lastBuddyKey) { lastBuddyKey = key; loadLibrary().catch(() => {}); }
+  // Merge changes from Connect and RetroArch into open forms without discarding other edits.
+  for (const key of ['retroarchCommand', 'peerAddress', 'connectionMode', 'sharedSecret', 'discordUrl']) {
+    if (prev && JSON.stringify(prev.config[key]) !== JSON.stringify(s.config[key])) {
+      const v = JSON.parse(JSON.stringify(s.config[key]));
+      if (draft) draft[key] = v;
+      if (wiz.data) wiz.data[key] = v;
+      if (key === 'retroarchCommand') { raInfo = null; }
+    }
+  }
+  // Don't rebuild a form while someone is typing in it.
+  const typing = document.activeElement && document.activeElement.matches('input[type=text], input[type=search], input[type=number], textarea, select')
+    && document.activeElement.closest('.main, #wizard');
+  if (typing) { renderBuddyCard(); renderBanner(); return; }
+  render(true);
+}
+
 async function boot() {
   document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => {
     view = b.dataset.view;
@@ -3010,30 +3089,7 @@ async function boot() {
   setupVideoPlayer();
   $('#activity-toggle').addEventListener('click', () => { const l = $('#log'); l.hidden = !l.hidden; });
 
-  rc.onState((s) => {
-    const prev = S;
-    S = s;
-    document.body.classList.toggle('no-fx', s.config.retroEffects === false);
-    applyTheme(s.config.theme);
-    // Reload the merged game list when the buddy comes online / goes away.
-    const key = `${s.buddy.status}:${s.buddy.romCount || 0}:${s.config.romsDir}`;
-    if (key !== lastBuddyKey) { lastBuddyKey = key; loadLibrary().catch(() => {}); }
-    // Something changed settings behind an open form (Install RetroArch, picking a Tailscale buddy):
-    // carry it into the drafts so saving them doesn't undo it.
-    for (const key of ['retroarchCommand', 'peerAddress', 'connectionMode']) {
-      if (prev && JSON.stringify(prev.config[key]) !== JSON.stringify(s.config[key])) {
-        const v = JSON.parse(JSON.stringify(s.config[key]));
-        if (draft) draft[key] = v;
-        if (wiz.data) wiz.data[key] = v;
-        if (key === 'retroarchCommand') { raInfo = null; }
-      }
-    }
-    // Don't rebuild a form while someone is typing in it.
-    const typing = document.activeElement && document.activeElement.matches('input[type=text], input[type=search], input[type=number], textarea, select')
-      && document.activeElement.closest('.main, #wizard');
-    if (typing) { renderBuddyCard(); renderBanner(); return; }
-    render();
-  });
+  rc.onState(receiveState);
   rc.onLog(addLog);
   rc.onProgress(showProgress);
   rc.onInvite((s) => toast(`${s.host_nickname} is hosting ${gameTitle(s.rom.path)}. Click Join!`));
@@ -3047,13 +3103,14 @@ async function boot() {
   setInterval(refreshPads, 1000);
 
   S = await rc.state();
+  applyTheme(S.config.theme);
+  document.body.classList.toggle('no-fx', S.config.retroEffects === false);
   render();
   if (S.server.error) addLog({ message: S.server.error, level: 'error', at: Date.now() });
   rc.getState().then(onGetGames).catch(() => {}); // downloads carried over from last time show in the nav
   await loadLibrary().catch((err) => toast(err.message, 'error'));
 
   checkForUpdatesOnStartup();
-  setTimeout(() => loadPortsData(), 2000);
 
   // --- Media tab switching ---
   document.querySelectorAll('#media-tabs .tab').forEach((t) => t.addEventListener('click', () => {
@@ -3094,10 +3151,11 @@ async function checkForUpdatesOnStartup() {
   } catch {}
   try {
     const info = await rc.raSetupInfo();
-    const installed = new Set(info.systems.filter(x => x.installed).map(x => x.core));
+    const installed = new Set(info.installedCores);
+    // First-time setup has its own install flow. updateCores requires existing cores.
     const mapped = new Set(Object.values(S.config.coreMap || {}));
     const missing = [...mapped].filter(c => c && !installed.has(c));
-    if (missing.length) updates.push({ type: 'cores', label: `${missing.length} missing core${missing.length > 1 ? 's' : ''}`, notes: missing.slice(0, 5).join(', ') + (missing.length > 5 ? '…' : ''), current: `${installed.size} installed` });
+    if (installed.size && missing.length) updates.push({ type: 'cores', label: `${missing.length} missing core${missing.length > 1 ? 's' : ''}`, notes: missing.slice(0, 5).join(', ') + (missing.length > 5 ? '…' : ''), current: `${installed.size} installed` });
   } catch {}
   if (updates.length) showUpdatePopup(updates);
 }
@@ -3132,273 +3190,6 @@ function showUpdatePopup(updates) {
             } });
           } }, 'Install'))))));
   document.body.appendChild(backdrop);
-}
-
-// ===== Ports (Game Library) ==================================================
-
-let portsData = null;
-let portsSection = 0;
-let portsPage = 0;
-let portsGallery = true;
-let portsQuery = '';
-let portsFilters = { kind: '', source: '', system: '', multi: 0 };
-let portsArtOnly = false;
-let portsSelected = [];
-let portsLabels = ['Game Ports', 'Browser Games', 'Recompiled Games'];
-let portsSections = ['All Games', ...portsLabels];
-let portsTabs = [];
-let portsFreshRows = [];
-let portsShown = [];
-let portsDialogGame = null;
-
-let portsLoading = false;
-let portsLoadProgress = 0;
-
-async function loadPortsData() {
-  if (portsData || portsLoading) return;
-  portsLoading = true;
-  portsLoadProgress = 10;
-  if (view === 'ports') renderPortsLoading();
-  try {
-    portsLoadProgress = 30;
-    if (view === 'ports') renderPortsLoading();
-    const result = await rc.loadPorts();
-    portsData = { S: result.S, art: result.art, recent: result.recent, report: result.report };
-    portsTabs = result.tabs;
-    portsLoadProgress = 100;
-    portsLoading = false;
-    if (view === 'ports') renderPorts();
-  } catch (e) {
-    console.error('Failed to load ports data:', e);
-    portsLoading = false;
-  }
-}
-
-function renderPortsLoading() {
-  const root = $('#view-ports');
-  mount(root,
-    h('div', { class: 'view-head' }, h('h1', {}, 'Ports')),
-    h('div', { class: 'ports-loading' },
-      h('p', {}, 'Loading game library...'),
-      h('div', { class: 'ports-progress-track' },
-        h('div', { class: 'ports-progress-bar', style: `width:${portsLoadProgress}%` })),
-      h('span', { class: 'muted small' }, `${portsLoadProgress}%`)));
-}
-
-function portsChangeSection(i) {
-  portsSection = i;
-  portsPage = 0;
-  const sources = new Set(), systems = new Set(), kinds = new Set();
-  portsSelected = portsTabs[i].map(a => {
-    const v = a.v.filter(x => !i || x[7].includes(i - 1));
-    for (const x of v) { x[5].forEach(k => sources.add(k)); x[2].forEach(k => systems.add(k)); kinds.add(x[4]); }
-    return { ...a, v };
-  });
-  const lookup = new Map(portsSelected.map(a => [a.t, [a.t, a.v]]));
-  portsFreshRows = (portsData.recent[i] || []).map(([t]) => lookup.get(t)).filter(Boolean);
-  portsFilters = { kind: '', source: '', system: '', multi: 0 };
-  renderPorts();
-}
-
-function portsFilteredRows() {
-  const q = portsQuery.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const { kind, source, system, multi } = portsFilters;
-  const rows = [];
-  let links = 0;
-  for (const a of portsSelected) {
-    if (portsArtOnly && !portsData.art[a.t]) continue;
-    if (q && !a.q.includes(q)) continue;
-    let v = a.v.filter(x =>
-      (source === '' || x[5].includes(+source)) &&
-      (!system || x[2].includes(system)) &&
-      (!kind || kind === x[4])
-    );
-    if (!v.length) continue;
-    if (multi === 1 && new Set(v.flatMap(x => x[5])).size < 2) continue;
-    if (multi === 2 && v.length < 2) continue;
-    rows.push([a.t, v]);
-    links += v.length;
-  }
-  return { rows, links };
-}
-
-function portsHue(t) { return [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7); }
-
-function portsEsc(s) {
-  const d = document.createElement('span');
-  d.textContent = s;
-  return d.innerHTML;
-}
-
-function portsBadges(v) {
-  return [...new Set(v.flatMap(x => x[7]))].sort().map(i =>
-    h('span', { class: `ports-label ports-c${i}` }, portsLabels[i])
-  );
-}
-
-function portsOpenGame(title, variants) {
-  portsDialogGame = { title, variants };
-  renderPorts();
-}
-
-function renderPorts() {
-  const root = $('#view-ports');
-  if (!portsData) {
-    renderPortsLoading();
-    loadPortsData().then(() => { if (view === 'ports') renderPorts(); });
-    return;
-  }
-
-  if (!portsSelected.length) portsChangeSection(0);
-
-  const { rows, links } = portsFilteredRows();
-  const maxPage = Math.max(1, Math.ceil(rows.length / 50));
-  portsShown = rows.slice(50 * portsPage, 50 * portsPage + 50);
-
-  const sources = new Set(), systems = new Set(), kinds = new Set();
-  for (const a of portsSelected) {
-    for (const x of a.v) { x[5].forEach(k => sources.add(k)); x[2].forEach(k => systems.add(k)); kinds.add(x[4]); }
-  }
-
-  const sourceOpts = [...sources].map(j => [j, portsData.S[j]]).sort((a, b) => a[1].localeCompare(b[1]));
-  const systemOpts = [...systems].sort();
-  const kindOpts = [...kinds].sort();
-
-  mount(root,
-    h('div', { class: 'view-head' },
-      h('h1', {}, 'Ports'),
-      h('button', { class: 'btn small', title: 'Refresh game list', onclick: () => {
-        rc.clearPortsCache().catch(() => {});
-        portsData = null; portsTabs = []; portsSelected = []; portsPage = 0; portsLoading = false;
-        renderPorts();
-      } }, '\u21bb Refresh'),
-      h('div', { class: 'view-actions' },
-        h('div', { class: 'tab-bar' },
-          ...portsSections.map((s, j) =>
-            h('button', {
-              class: `tab ${j === portsSection ? 'active' : ''}`,
-              onclick: () => portsChangeSection(j),
-            }, s, h('small', { class: 'ports-tab-count' }, ` ${portsTabs[j].length.toLocaleString()}`))
-          )))),
-
-    portsFreshRows.length ? h('div', { class: 'ports-fresh' },
-      h('h2', {}, 'Just Added'),
-      h('div', { class: 'ports-rail' },
-        ...portsFreshRows.slice(0, 20).map(([t, v]) => portsTileEl(t, v, true)))
-    ) : null,
-
-    h('nav', { class: 'ports-nav' },
-      h('input', {
-        type: 'search', class: 'input', placeholder: 'Search games, systems or projects',
-        value: portsQuery,
-        oninput: (e) => { portsQuery = e.target.value; portsPage = 0; renderPorts(); },
-      }),
-      h('select', {
-        class: 'ports-select',
-        onchange: (e) => { portsFilters.kind = e.target.value; portsPage = 0; renderPorts(); },
-      }, h('option', { value: '' }, portsSection === 3 ? 'All statuses' : 'All types'),
-        ...kindOpts.map(k => h('option', { value: k, selected: portsFilters.kind === k }, k))),
-      h('select', {
-        class: 'ports-select',
-        onchange: (e) => { portsFilters.source = e.target.value; portsPage = 0; renderPorts(); },
-      }, h('option', { value: '' }, 'All sources'),
-        ...sourceOpts.map(([j, name]) => h('option', { value: j, selected: portsFilters.source === String(j) }, name))),
-      h('select', {
-        class: 'ports-select',
-        onchange: (e) => { portsFilters.system = e.target.value; portsPage = 0; renderPorts(); },
-      }, h('option', { value: '' }, 'All systems'),
-        ...systemOpts.map(s => h('option', { value: s, selected: portsFilters.system === s }, s))),
-      h('select', {
-        class: 'ports-select',
-        onchange: (e) => { portsFilters.multi = +e.target.value; portsPage = 0; renderPorts(); },
-      }, h('option', { value: 0 }, 'All games'),
-        h('option', { value: 1, selected: portsFilters.multi === 1 }, 'Multiple sources'),
-        h('option', { value: 2, selected: portsFilters.multi === 2 }, 'Multiple links')),
-      h('button', { class: 'btn small', onclick: () => { portsQuery = ''; portsFilters = { kind: '', source: '', system: '', multi: 0 }; portsArtOnly = false; portsPage = 0; renderPorts(); } }, 'Reset'),
-    ),
-
-    h('div', { class: 'ports-bar' },
-      h('div', {},
-        h('button', { class: `ports-view-btn ${portsGallery ? 'active' : ''}`, onclick: () => { portsGallery = true; renderPorts(); } }, 'Gallery'),
-        ' ',
-        h('button', { class: `ports-view-btn ${!portsGallery ? 'active' : ''}`, onclick: () => { portsGallery = false; renderPorts(); } }, 'List')),
-      h('label', { class: 'ports-art-toggle' },
-        h('input', { type: 'checkbox', checked: portsArtOnly, onchange: (e) => { portsArtOnly = e.target.checked; portsPage = 0; renderPorts(); } }),
-        ' With artwork')),
-
-    h('div', { class: 'ports-stats' },
-      h('b', {}, rows.length.toLocaleString() + ' title' + (rows.length === 1 ? '' : 's')),
-      ' ',
-      h('span', { class: 'muted' }, links.toLocaleString() + ' link' + (links === 1 ? '' : 's'))),
-
-    portsGallery
-      ? h('div', { class: 'ports-tiles' }, ...portsShown.map(([t, v]) => portsTileEl(t, v, false)))
-      : h('div', { class: 'ports-list' }, ...portsShown.map(([t, v]) => portsListEl(t, v))),
-
-    h('div', { class: 'ports-footer' },
-      h('button', { class: 'btn small', disabled: !portsPage, onclick: () => { portsPage--; renderPorts(); document.getElementById('view-ports').scrollIntoView(); } }, '← Previous'),
-      h('span', { class: 'muted' }, `${portsPage + 1} / ${maxPage}`),
-      h('button', { class: 'btn small', disabled: portsPage + 1 >= maxPage, onclick: () => { portsPage++; renderPorts(); document.getElementById('view-ports').scrollIntoView(); } }, 'Next →')),
-
-    portsDialogGame ? portsDialogEl() : null,
-  );
-}
-
-function portsTileEl(t, v, isRail) {
-  const hue = portsHue(t);
-  const artUrl = portsData.art[t];
-  const sysList = [...new Set(v.flatMap(x => x[2]))].filter(x => x !== 'Unspecified').slice(0, 2).join(' · ') || portsData.S[v[0][5][0]];
-  const btn = h('button', {
-    class: `ports-tile${isRail ? ' ports-rail-tile' : ''}`,
-    onclick: () => portsOpenGame(t, v),
-  });
-  const cover = h('span', { class: 'ports-cover', style: `--h:${hue}` });
-  cover.innerHTML = '<svg viewBox="0 0 150 200" xmlns="http://www.w3.org/2000/svg"><circle cx="75" cy="124" r="42" fill="hsl(' + ((hue + 115) % 360) + ' 86% 70%)"/><path d="M0 143L35 107L53 131L70 118L99 149L122 120L150 144V200H0" fill="#101125"/></svg>';
-  cover.append(h('b', {}, t.slice(0, 46)));
-  if (artUrl) {
-    const img = h('img', { alt: '', referrerpolicy: 'no-referrer', loading: 'lazy', src: artUrl });
-    img.addEventListener('error', () => img.remove());
-    cover.append(img);
-  }
-  if (v.length > 1) cover.append(h('i', { class: 'ports-link-count' }, v.length + ' links'));
-  btn.append(cover, h('strong', {}, t), h('div', {}, ...portsBadges(v)), h('em', { class: 'muted small' }, sysList));
-  return btn;
-}
-
-function portsListEl(t, v) {
-  return h('details', { class: 'ports-detail' },
-    h('summary', {},
-      h('span', { class: 'ports-link-badge' }, v.length + ' link' + (v.length === 1 ? '' : 's')),
-      t,
-      h('div', {}, ...portsBadges(v))),
-    ...v.map(x => portsArticleEl(x)));
-}
-
-function portsArticleEl(x) {
-  const [name, url, platforms, note, status, sourceIds, releaseUrl, cats] = x;
-  const isPlay = cats.includes(1) && !cats.includes(2);
-  const label = isPlay ? (url.includes('ported2browser.com/') ? 'Port page' : 'Play') : 'Project';
-  return h('article', { class: 'ports-article' },
-    h('div', { class: 'ports-article-info' },
-      h('div', {}, ...portsBadges([x])),
-      h('b', {}, name),
-      h('span', { class: 'muted small' }, platforms.join(' · ') + ' · ' + status),
-      note ? h('small', { class: 'muted' }, note) : null,
-      h('small', { class: 'muted' }, sourceIds.map(i => portsData.S[i]).join(' · '))),
-    h('div', { class: 'ports-article-links' },
-      h('a', { href: url, class: 'btn small ports-link-btn', onclick: (e) => { e.preventDefault(); rc.openUrl(url); } }, label + ' ↗'),
-      releaseUrl ? h('a', { href: releaseUrl, class: 'btn small ports-link-btn', onclick: (e) => { e.preventDefault(); rc.openUrl(releaseUrl); } }, 'Release ↗') : null));
-}
-
-function portsDialogEl() {
-  const { title, variants } = portsDialogGame;
-  return h('div', { class: 'ports-dialog-backdrop', onclick: (e) => { if (e.target === e.currentTarget) { portsDialogGame = null; renderPorts(); } } },
-    h('div', { class: 'ports-dialog' },
-      h('div', { class: 'ports-dialog-head' },
-        h('h2', {}, title),
-        h('button', { class: 'btn small', onclick: () => { portsDialogGame = null; renderPorts(); } }, '✕')),
-      h('div', { class: 'ports-dialog-body' },
-        ...variants.map(x => portsArticleEl(x)))));
 }
 
 // ===== Streaming (Vyla) ======================================================
@@ -3620,22 +3411,33 @@ function openSourcePicker(tmdbId, title, season, episode, mode) {
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   document.body.appendChild(overlay);
 
-  const offStream = rc.onVylaStream((s) => {
+  const requestId = crypto.randomUUID();
+  const offStream = rc.onVylaStream(({ requestId: id, stream: s }) => {
+    if (id !== requestId) return;
     count++;
     countEl.textContent = `${count} found`;
     list.insertBefore(makeSourceRow(s, title, mode, close), spinner);
   });
 
-  const offDone = rc.onVylaStreamsDone(() => {
-    spinner.textContent = count ? '' : 'No streams found.';
+  function finish(failed) {
+    spinner.textContent = count ? '' : failed ? 'Source search failed. Try again.' : 'No streams found.';
     if (!count) spinner.className = 'sp-empty';
     cleanup();
+  }
+  const offDone = rc.onVylaStreamsDone(({ requestId: id, failed }) => {
+    if (id === requestId) finish(failed);
   });
 
-  function cleanup() { offStream(); offDone(); _pickerCleanup = null; }
-  _pickerCleanup = () => { cleanup(); };
+  function cleanup() {
+    offStream();
+    offDone();
+    if (_pickerCleanup === cleanup) _pickerCleanup = null;
+  }
+  _pickerCleanup = cleanup;
 
-  rc.vylaStreams(tmdbId, season || null, episode || null).catch(() => {});
+  rc.vylaStreams(tmdbId, season ?? null, episode ?? null, requestId).catch(() => {
+    if (_pickerCleanup === cleanup) finish(true);
+  });
 }
 
 async function vylaPlaySource(source, title) {
@@ -3649,18 +3451,14 @@ async function vylaPlaySource(source, title) {
 }
 
 function vylaDownloadSource(source) {
-  if (source.url) {
-    rc.openUrl(source.url);
-    toast(`Download started from ${source.label || 'source'}.`);
-  } else {
-    toast('No download link found.', 'error');
-  }
+  if (!source.url) return toast('No download link found.', 'error');
+  return act(() => rc.openUrl(source.url), { success: 'Opened the download link in your browser.' });
 }
 
 async function vylaWatchSource(source, title) {
   try {
     const streamId = await rc.streamRegister(source.url, title, source.headers || {});
-    await rc.streamWatchStart(streamId, title);
+    await rc.watchStart('stream', streamId, title);
     view = 'media'; mediaTab = 'videos';
     render();
     openVideo('stream', streamId, title, { autoplay: false });

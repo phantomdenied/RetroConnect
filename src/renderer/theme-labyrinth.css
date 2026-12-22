@@ -1,0 +1,19 @@
+/* The Labyrinth */
+@import url("cinema.css");
+:root {
+  --bg: #100914;
+  --bg-2: #201323;
+  --accent: #ffc66c;
+  --accent-2: #ef9eab;
+  --art: url("labyrinth.svg");
+}
+:root { --display: Georgia, serif; --radius: 1px; }
+.view-head h1, .brand span { color: var(--accent); letter-spacing: 1.5px; }
+.card, .buddy-card { outline: 1px solid #bd8e4f44; outline-offset: -5px; }
+.nav-item.active { box-shadow: inset 3px 0 var(--accent), inset 0 1px #b077443d, inset 0 -1px #b077443d; }
+
+.cinema-reel i:first-child { width: 25%; height: 48%; left: 54%; bottom: 15%; background-image: url("brass.svg"); filter: drop-shadow(0 0 12px #fa502277); animation: levitate 5s ease-in-out infinite alternate; }
+@keyframes levitate { from { transform: translateY(5%) rotate(-6deg); } to { transform: translateY(-9%) rotate(6deg); } }
+.cinema-reel i:nth-child(2) { width: 100%; height: 200%; top: 0; background: url("embers.svg") center top / 100% 50% repeat-y; opacity:.8; animation: drift-up 12s linear infinite; }
+.cinema-reel i:nth-child(3) { inset: 52% 0 4%; background: radial-gradient(ellipse 21% 10% at 66% 79%, #cd3629a1, transparent),radial-gradient(circle at 12% 38%, #ff6d2288, transparent 10%), radial-gradient(circle at 94% 36%,#ff76234f,transparent 12%); animation: flame 2s ease-in-out alternate infinite; }
+@keyframes flame { 35% { opacity: .52; } 65% { opacity: .87; } 100% { opacity: .58; } }

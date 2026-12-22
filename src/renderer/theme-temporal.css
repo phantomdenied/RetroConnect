@@ -1,0 +1,17 @@
+/* Time Shift */
+@import url("cinema.css");
+:root {
+  --bg: #090d23;
+  --bg-2: #181d38;
+  --accent: #ffb347;
+  --accent-2: #83dcff;
+  --art: url("temporal.svg");
+}
+.view-head h1, .brand span { color: #ffcb64; font-style: italic; text-shadow: 1px 2px #8e391b; }
+.nav-item.active { border-right: 4px double var(--accent); }
+.btn.primary { background: linear-gradient(#ffdf88, #ff9641); }
+
+.cinema-reel i:first-child { inset: 0; background-image: url("bolt.svg"); animation: storm 6s ease-in-out infinite; }
+@keyframes storm { 0%, 42%, 100% { opacity: .12; } 56%, 70% { opacity: .98; } }
+.cinema-reel i:nth-child(2) { width: 40%; height: 14%; bottom: 10%; background-image: url("coupe.svg"); transform: translateX(95%); animation: drive 6s linear -3s infinite; filter: drop-shadow(0 0 5px #59afff77); }
+@keyframes drive { 0% { transform: translateX(-100%); } 36% { transform: translateX(37%); } 65% { transform: translateX(112%); } 100% { transform: translateX(281%); } }

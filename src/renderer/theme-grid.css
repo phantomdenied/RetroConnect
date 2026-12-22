@@ -1,0 +1,24 @@
+/* Light Circuit */
+@import url("cinema.css");
+:root {
+  --bg: #030d1c;
+  --bg-2: #081a2d;
+  --accent: #ffab50;
+  --accent-2: #49efff;
+  --art: url("grid.svg");
+}
+:root { --radius: 2px; }
+.brand span, .view-head h1 { color: var(--accent-2); text-shadow: 0 0 16px #21ceff66; }
+.game, .card, .buddy-card { border-left: 2px solid var(--accent-2); }
+
+.cinema-reel i:nth-child(-n+2) { height: 10%; width: 37%; top: 70%; background-image: url("azure.svg"); animation: lap 7s linear -3.5s infinite; filter: drop-shadow(0 1px 5px #39e6fc); }
+.cinema-reel i:nth-child(2) { top: 83%; background-image: url("copper.svg"); animation: reverse-lap 5s linear -2.2s infinite; filter: drop-shadow(0 1px 4px #ff7100); }
+@keyframes lap { from { transform:translateX(-110%); } to { transform:translateX(290%); } }
+@keyframes reverse-lap { from { transform:translateX(285%) scaleX(-1); } to { transform:translateX(-115%) scaleX(-1); } }
+
+body.no-fx .cinema-reel i:first-child { transform: translateX(60%); }
+body.no-fx .cinema-reel i:nth-child(2) { transform: translateX(163%) scaleX(-1); }
+@media (prefers-reduced-motion:reduce) {
+ .cinema-reel i:first-child { transform:translateX(60%); }
+ .cinema-reel i:nth-child(2) { transform:translateX(163%) scaleX(-1); }
+}
